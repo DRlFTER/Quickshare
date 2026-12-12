@@ -2,9 +2,11 @@
 
 <img src="app/icons/icon.png" width="96" alt="">
 
-# Quick Share for Windows
+# Tidedrop
 
 **Send files between Android and Windows, on any Wi-Fi adapter, or with no network at all.**
+
+Works with Quick Share. Free, open source, no account.
 
 [![CI](https://github.com/DRlFTER/Quickshare/actions/workflows/ci.yml/badge.svg)](https://github.com/DRlFTER/Quickshare/actions/workflows/ci.yml)
 [![Platform](https://img.shields.io/badge/platform-Windows%2011-0078d4)](#requirements)
@@ -15,9 +17,9 @@
 
 <br>
 
-<img src="docs/screenshot.png" width="360" alt="The main window: nearby devices, staged files and the Direct link switch">
-&nbsp;&nbsp;
-<img src="docs/screenshot-popup.png" width="320" alt="The popup: accept or decline an incoming transfer and follow its progress">
+<img src="docs/demo.gif" width="540" alt="Right-click a file in Explorer, choose Send, pick your phone, and it is sent">
+
+<sub>Windows 11 only · Folders can't be sent yet · The installer isn't code-signed yet</sub>
 
 </div>
 
@@ -52,6 +54,12 @@ Task Manager shows it. Google's app is version 1.0.2757.0, signed out.</sub>
   while it waits in the tray.
 - **Local only.** No account, no Google or Samsung servers, no telemetry.
 
+<p align="center">
+<img src="docs/screenshot.png" width="360" alt="The main window: nearby devices, staged files and the Direct link switch">
+&nbsp;&nbsp;
+<img src="docs/screenshot-popup.png" width="320" alt="The popup: accept or decline an incoming transfer and follow its progress">
+</p>
+
 ## Requirements
 
 | | |
@@ -62,6 +70,9 @@ Task Manager shows it. Google's app is version 1.0.2757.0, signed out.</sub>
 | **For Direct link** | Bluetooth with LE advertising, and Wi-Fi Direct. The switch is greyed out if your PC lacks them. |
 
 ## Install
+
+Version 1.0.0 still shows the name *Quick Share* in Windows: in the setup file,
+the Start menu, Explorer and Installed apps.
 
 1. Download `QuickShare-…-windows-x64-setup.exe` from the
    [latest release](../../releases/latest).
@@ -148,6 +159,9 @@ remains.
 Built on [RQuickShare](https://github.com/Martichou/rquickshare) by Martichou,
 which builds on the research in [NearDrop](https://github.com/grishka/NearDrop).
 The interface uses [Slint](https://slint.dev). Full list in [NOTICE.md](NOTICE.md).
+Built with help from Claude, and tested on real devices.
+
+If Tidedrop is useful to you, a star on GitHub helps other people find it.
 
 Licensed under [GPL-3.0-only](LICENSE).
 
