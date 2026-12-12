@@ -11,7 +11,7 @@
 [![Built with Rust](https://img.shields.io/badge/built%20with-Rust-b7410e)](https://www.rust-lang.org)
 [![License: GPL v3](https://img.shields.io/badge/license-GPLv3-blue)](LICENSE)
 
-[Download](../../releases/latest) · [How to use](#using-it) · [Troubleshooting](#troubleshooting) · [Build](CONTRIBUTING.md)
+[Download](../../releases/latest) · [How to use](#using-it) · [Troubleshooting](#troubleshooting) · [Build](CONTRIBUTING.md) · [Research notes](docs/RESEARCH.md)
 
 <br>
 
@@ -90,13 +90,14 @@ with the phone's camera.
 
 ### Speed
 
-Measured once, with a 113 MB video from a Galaxy S24 to a laptop with a Realtek
+Measured with a Galaxy S24 and a laptop with a Realtek
 RTL8852BE. Yours will differ.
 
 | Situation | Speed |
 |---|---|
 | Direct link, PC also on a 2.4 GHz network | about 8 MB/s |
 | Direct link, PC's Wi-Fi disconnected | about 45 MB/s |
+| PC to phone over the PC's own network | about 9 MB/s |
 
 For large files the app can offer **Faster**, which pauses the PC's Wi-Fi (and
 so its internet) until the transfer ends. It is still experimental.

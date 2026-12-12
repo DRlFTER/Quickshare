@@ -34,6 +34,9 @@ cargo test --workspace
 | `app/src/` | The tray app |
 | `app/ui/` | The windows, written in [Slint](https://slint.dev) |
 
+Before changing anything about discovery, the direct link or speed, read the
+[research notes](docs/RESEARCH.md): several obvious ideas have been tried.
+
 ## Testing without a phone
 
 Set these environment variables before starting the app:
