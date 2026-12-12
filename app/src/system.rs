@@ -189,6 +189,20 @@ pub fn set_explorer_menu(enable: bool) -> anyhow::Result<()> {
     Ok(())
 }
 
+/// `--register-startup` and `--register-explorer`: turn those tray options on
+/// and exit, for the setup program. False if neither was given.
+pub fn register(args: &[String]) -> anyhow::Result<bool> {
+    let startup = args.iter().any(|a| a == "--register-startup");
+    let explorer = args.iter().any(|a| a == "--register-explorer");
+    if startup {
+        set_start_with_windows(true)?;
+    }
+    if explorer {
+        set_explorer_menu(true)?;
+    }
+    Ok(startup || explorer)
+}
+
 pub fn show_in_folder(path: &Path) {
     if path.exists() {
         // raw_arg: explorer wants the quotes after the comma, not around it all

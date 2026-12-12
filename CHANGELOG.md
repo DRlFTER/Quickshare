@@ -3,6 +3,13 @@
 This file follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 versions follow [Semantic Versioning](https://semver.org/).
 
+## [1.0.0] - 2026-12-12
+
+### Added
+- A setup program: installs the app with a Start menu shortcut, and optionally
+  starts it with Windows, adds the Explorer menu entry and allows it through
+  Windows Firewall. Uninstalls from Windows Settings.
+
 ## [0.2.0] - 2026-12-12
 
 First public release. Tested with a Galaxy S24.

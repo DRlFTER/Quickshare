@@ -1,6 +1,6 @@
 [package]
 name = "quickshare"
-version = "0.2.0"
+version = "1.0.0"
 edition = "2021"
 license = "GPL-3.0-only"
 description = "Quick Share for Windows, native UI"
@@ -30,6 +30,7 @@ windows = { version = "0.61", features = [
     "Win32_System_Com",
     "Win32_System_Com_StructuredStorage",
     "Win32_System_Ole",
+    "Win32_System_Pipes",
     "Win32_System_Registry",
     "Win32_System_SystemInformation",
     "Win32_System_SystemServices",

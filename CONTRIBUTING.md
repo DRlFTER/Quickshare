@@ -63,7 +63,13 @@ git tag vX.Y.Z
 git push origin main vX.Y.Z
 ```
 
-The release workflow tests, builds and publishes the zip.
+The release workflow tests, builds, checks that the setup program installs and
+uninstalls, and publishes it with the portable zip. To build both locally into
+`dist/`, install [Inno Setup](https://jrsoftware.org/isinfo.php) and run:
+
+```powershell
+powershell -ExecutionPolicy Bypass -File scripts/package.ps1
+```
 
 ## Licensing
 

@@ -52,17 +52,22 @@ the phone.
 
 ## Install
 
-1. Download `QuickShare-…-windows-x64.zip` from the [latest release](../../releases/latest).
-2. Extract it to a folder you'll keep. Startup, the Explorer menu and the
-   firewall rule all remember where the app is.
-3. Run `quickshare.exe`.
+1. Download `QuickShare-…-windows-x64-setup.exe` from the
+   [latest release](../../releases/latest).
+2. Run it. It installs the app with a Start menu shortcut and, unless you untick
+   them, starts it when you sign in, adds *Send with Quick Share* to Explorer
+   and allows phones on the local network through Windows Firewall.
 
-The app isn't code-signed yet, so Windows may show **Windows protected your PC**.
-Choose **More info → Run anyway**, or [build it yourself](CONTRIBUTING.md). If a
-firewall warning appears in the app, press **Allow**.
+Nothing else is needed: no runtime or driver to install first.
 
-To start it with Windows, or add the Explorer menu entry, right-click the tray
-icon.
+The setup program isn't code-signed yet, so Windows may show **Windows protected
+your PC**. Choose **More info → Run anyway**, or [build it
+yourself](CONTRIBUTING.md). The startup and Explorer options can be changed
+later by right-clicking the tray icon.
+
+**Portable:** instead, extract `QuickShare-…-windows-x64.zip` to a folder you'll
+keep and run `quickshare.exe`. If a firewall warning appears in the app, press
+**Allow**.
 
 ## Using it
 
@@ -120,10 +125,13 @@ Please [open an issue](../../issues/new/choose) and attach the relevant lines.
 
 ## Uninstall
 
-Turn off the two tray menu options, choose **Quit**, then delete the folder. Left
-behind are the settings (`HKCU\Software\QuickShare`), the log folder
-(`%LOCALAPPDATA%\QuickShare`) and, if you pressed Allow, a firewall rule named
-*Quick Share*.
+Use **Settings → Apps → Installed apps → Quick Share → Uninstall**. Your settings
+(`HKCU\Software\QuickShare`) and the log folder (`%LOCALAPPDATA%\QuickShare`)
+stay for a later install.
+
+For the portable copy: turn off the two tray menu options, choose **Quit**, then
+delete the folder. If you pressed Allow, a firewall rule named *Quick Share*
+remains.
 
 ## Credits and license
 

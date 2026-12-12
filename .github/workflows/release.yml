@@ -26,19 +26,40 @@ jobs:
       - name: Test
         run: cargo test --workspace --locked
 
-      - name: Build
-        run: cargo build --release --locked -p quickshare
-
-      - name: Package the portable zip
+      - name: Install Inno Setup
         shell: pwsh
         run: |
-          $name = "QuickShare-$env:GITHUB_REF_NAME-windows-x64"
-          New-Item -ItemType Directory $name | Out-Null
-          Copy-Item target/release/quickshare.exe, LICENSE, NOTICE.md, README.md $name
-          ./scripts/third-party-licenses.ps1 "$name/THIRD-PARTY-LICENSES.txt"
-          Compress-Archive -Path $name -DestinationPath "$name.zip"
-          $hash = (Get-FileHash "$name.zip" -Algorithm SHA256).Hash.ToLower()
-          "$hash  $name.zip" | Out-File -Encoding ascii "$name.zip.sha256"
+          choco install innosetup -y --no-progress
+          if ($LASTEXITCODE -ne 0) { throw "Couldn't install Inno Setup" }
+
+      - name: Build the setup program and the portable zip
+        shell: pwsh
+        run: ./scripts/package.ps1
+
+      - name: Check that it installs and uninstalls
+        # An error shows a message box, which nobody here can close
+        timeout-minutes: 10
+        shell: pwsh
+        run: |
+          $setup = Get-Item dist/*-setup.exe
+          $dir = "$env:ProgramFiles\Quick Share"
+          function Invoke-Quietly($path) {
+            $run = Start-Process $path '/VERYSILENT', '/SUPPRESSMSGBOXES', '/NORESTART' -PassThru -Wait
+            if ($run.ExitCode -ne 0) { throw "$path exited with $($run.ExitCode)" }
+          }
+
+          Invoke-Quietly $setup.FullName
+          if (-not (Test-Path "$dir\quickshare.exe")) { throw "The app wasn't installed" }
+          netsh advfirewall firewall show rule name="Quick Share"
+          if ($LASTEXITCODE -ne 0) { throw "No firewall rule" }
+
+          Invoke-Quietly "$dir\unins000.exe"
+          # The uninstaller hands over to a copy of itself, which finishes later
+          for ($i = 0; (Test-Path "$dir\quickshare.exe") -and $i -lt 30; $i++) { Start-Sleep 1 }
+          if (Test-Path "$dir\quickshare.exe") { throw "The app wasn't removed" }
+          netsh advfirewall firewall show rule name="Quick Share"
+          if ($LASTEXITCODE -eq 0) { throw "The firewall rule wasn't removed" }
+          exit 0
 
       - name: Take this version's notes from the changelog
         shell: pwsh
@@ -60,7 +81,7 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           gh release create $env:GITHUB_REF_NAME `
-            (Get-ChildItem QuickShare-*.zip, QuickShare-*.sha256).FullName `
+            (Get-ChildItem dist/*.exe, dist/*.zip, dist/*.sha256).FullName `
             --title "Quick Share for Windows $env:GITHUB_REF_NAME" `
             --notes-file release-notes.md `
             --verify-tag

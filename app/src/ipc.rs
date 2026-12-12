@@ -2,11 +2,18 @@
 //! Share" starts one per file) hands its arguments to the first and exits.
 
 use std::io::Write;
+use std::os::windows::io::AsRawHandle;
 
 use tokio::io::AsyncReadExt;
 use tokio::net::windows::named_pipe::ServerOptions;
 use tokio::runtime::Handle;
+use windows::Win32::Foundation::{CloseHandle, HANDLE};
+use windows::Win32::System::Pipes::GetNamedPipeServerProcessId;
+use windows::Win32::System::Threading::{OpenProcess, WaitForSingleObject, PROCESS_SYNCHRONIZE};
 use windows::Win32::UI::WindowsAndMessaging::AllowSetForegroundWindow;
+
+/// Ask the running copy to exit
+pub const QUIT_ARG: &str = "--quit";
 
 fn pipe_name() -> String {
     let user = std::env::var("USERNAME").unwrap_or_default();
@@ -23,6 +30,28 @@ pub fn forward(args: &[String]) -> bool {
         let _ = AllowSetForegroundWindow(u32::MAX);
     }
     pipe.write_all(args.join("\n").as_bytes()).is_ok()
+}
+
+/// Ask a running copy to exit and wait (up to 10 s) until it has, so that its
+/// .exe can be replaced or deleted.
+pub fn quit_running() {
+    let Ok(mut pipe) = std::fs::OpenOptions::new().write(true).open(pipe_name()) else {
+        return;
+    };
+    let mut id = 0;
+    let process = unsafe {
+        GetNamedPipeServerProcessId(HANDLE(pipe.as_raw_handle()), &mut id)
+            .and_then(|()| OpenProcess(PROCESS_SYNCHRONIZE, false, id))
+    };
+    let _ = pipe.write_all(QUIT_ARG.as_bytes());
+    // The running copy reads until the pipe closes
+    drop(pipe);
+    if let Ok(process) = process {
+        unsafe {
+            WaitForSingleObject(process, 10_000);
+            let _ = CloseHandle(process);
+        }
+    }
 }
 
 /// Listen for later launches. `on_args` runs on a background thread.

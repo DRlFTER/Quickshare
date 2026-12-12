@@ -1063,8 +1063,13 @@ impl Ui {
         }));
     }
 
-    /// `--send <file>` comes from Explorer's menu, `--background` from autostart.
+    /// `--send <file>` comes from Explorer's menu, `--background` from autostart,
+    /// `--quit` from the setup program.
     pub fn handle_args(self: &Rc<Self>, args: &[String]) {
+        if args.iter().any(|a| a == crate::ipc::QUIT_ARG) {
+            let _ = slint::quit_event_loop();
+            return;
+        }
         let files: Vec<String> = args
             .iter()
             .skip_while(|a| *a != "--send")

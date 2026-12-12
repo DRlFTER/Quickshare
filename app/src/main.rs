@@ -35,6 +35,15 @@ fn run() -> anyhow::Result<()> {
         }
         return Ok(());
     }
+    // The uninstaller, or a setup upgrading the app, closes the running copy
+    if args.iter().any(|a| a == ipc::QUIT_ARG) {
+        ipc::quit_running();
+        return Ok(());
+    }
+    // The setup program's choices, made as the user who ran it
+    if system::register(&args)? {
+        return Ok(());
+    }
     // A second launch hands its arguments to this one
     if ipc::forward(&args) {
         return Ok(());
