@@ -24,9 +24,20 @@
 ## Why
 
 Samsung's Quick Share app for Windows expects particular hardware, such as an
-Intel Wi-Fi adapter. This one is a small independent app that speaks the same
-protocol, so your phone's built-in Quick Share can see it. Nothing to install on
-the phone.
+Intel Wi-Fi adapter. Google's Quick Share app for Windows is the other choice,
+but it is really heavy for something you leave waiting in the background. This
+one is a small independent app that speaks the same protocol, so your phone's
+built-in Quick Share can see it. Nothing to install on the phone.
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/chart-vs-google-dark.svg">
+  <img src="docs/chart-vs-google-light.svg" width="840" alt="This app against Google's Quick Share: 14 times less memory in the background, 12 times less while open, 8 times smaller on disk. Memory while waiting in the background: 3 to 6 MB against 86 MB. Memory with the window open: 7.5 MB against 88 MB. Size on disk: 18 MB against 139 MB.">
+</picture>
+
+Idle CPU use is negligible.
+
+<sub>Measured on one Windows 11 laptop with no transfer running: private memory, as
+Task Manager shows it. Google's app is version 1.0.2757.0, signed out.</sub>
 
 ## Features
 
@@ -98,11 +109,10 @@ with the phone's camera.
 Measured with a Galaxy S24 and a laptop with a Realtek
 RTL8852BE. Yours will differ.
 
-| Situation | Speed |
-|---|---|
-| Direct link, PC also on a 2.4 GHz network | about 8 MB/s |
-| Direct link, PC's Wi-Fi disconnected | about 45 MB/s |
-| PC to phone over the PC's own network | about 9 MB/s |
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/chart-speed-dark.svg">
+  <img src="docs/chart-speed-light.svg" width="840" alt="Direct link with the PC also on a 2.4 GHz network: about 8 MB/s. Direct link with the PC's Wi-Fi disconnected: about 45 MB/s. PC to phone over the PC's own network: about 9 MB/s.">
+</picture>
 
 For large files the app can offer **Faster**, which pauses the PC's Wi-Fi (and
 so its internet) until the transfer ends. It is still experimental.

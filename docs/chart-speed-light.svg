@@ -1,0 +1,25 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="840" height="264" viewBox="0 0 840 264" role="img" font-family="'Segoe UI Variable Display', 'Segoe UI', system-ui, -apple-system, sans-serif">
+<title>Transfer speed by situation</title>
+<defs><linearGradient id="blue" x1="0" y1="0" x2="1" y2="1"><stop stop-color="#0a8fe0"/><stop offset="1" stop-color="#0b52d6"/></linearGradient></defs>
+<rect x="0.5" y="0.5" width="839" height="263" rx="16" fill="#f6f8fa" stroke="#d1d9e0"/>
+<text x="32" y="51" fill="#1f2328" font-size="17" font-weight="600" text-anchor="start">Phone → PC</text>
+<text x="32" y="72" fill="#59636e" font-size="13" font-weight="400" text-anchor="start">Direct link, PC’s Wi-Fi disconnected</text>
+<rect x="320" y="49" width="330" height="14" rx="7" fill="#e6eaef"/>
+<rect x="320" y="49" width="330.0" height="14" rx="7" fill="url(#blue)"/>
+<text x="808" y="54" fill="#1f2328" font-size="30" font-weight="700" text-anchor="end">45<tspan font-size="14" font-weight="600" dx="5">MB/s</tspan></text>
+<text x="808" y="75" fill="#59636e" font-size="13" font-weight="400" text-anchor="end">1 GB in about 22 s</text>
+<rect x="32" y="93" width="776" height="1" rx="0" fill="#d1d9e0"/>
+<text x="32" y="127" fill="#1f2328" font-size="17" font-weight="600" text-anchor="start">PC → phone</text>
+<text x="32" y="148" fill="#59636e" font-size="13" font-weight="400" text-anchor="start">Over the PC’s own network</text>
+<rect x="320" y="125" width="330" height="14" rx="7" fill="#e6eaef"/>
+<rect x="320" y="125" width="66.0" height="14" rx="7" fill="url(#blue)"/>
+<text x="808" y="130" fill="#1f2328" font-size="30" font-weight="700" text-anchor="end">9<tspan font-size="14" font-weight="600" dx="5">MB/s</tspan></text>
+<text x="808" y="151" fill="#59636e" font-size="13" font-weight="400" text-anchor="end">1 GB in about 2 min</text>
+<rect x="32" y="169" width="776" height="1" rx="0" fill="#d1d9e0"/>
+<text x="32" y="203" fill="#1f2328" font-size="17" font-weight="600" text-anchor="start">Phone → PC</text>
+<text x="32" y="224" fill="#59636e" font-size="13" font-weight="400" text-anchor="start">Direct link, PC also on 2.4 GHz Wi-Fi</text>
+<rect x="320" y="201" width="330" height="14" rx="7" fill="#e6eaef"/>
+<rect x="320" y="201" width="58.7" height="14" rx="7" fill="url(#blue)"/>
+<text x="808" y="206" fill="#1f2328" font-size="30" font-weight="700" text-anchor="end">8<tspan font-size="14" font-weight="600" dx="5">MB/s</tspan></text>
+<text x="808" y="227" fill="#59636e" font-size="13" font-weight="400" text-anchor="end">1 GB in about 2 min</text>
+</svg>
