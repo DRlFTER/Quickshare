@@ -2,12 +2,11 @@ use std::collections::HashMap;
 use std::fs::File;
 use std::io::Read;
 use std::path::Path;
-use std::time::Duration;
+use std::time::Instant;
 
 use anyhow::anyhow;
 use bytes::Bytes;
 use hmac::{Hmac, Mac};
-use libaes::{Cipher, AES_256_KEY_LEN};
 use p256::ecdh::diffie_hellman;
 use p256::elliptic_curve::sec1::{FromEncodedPoint, ToEncodedPoint};
 use p256::{EncodedPoint, PublicKey};
@@ -15,7 +14,7 @@ use prost::Message;
 use rand::Rng;
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256, Sha512};
-use tokio::io::AsyncWriteExt;
+use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::TcpStream;
 use tokio::sync::broadcast::{Receiver, Sender};
 use ts_rs::TS;
@@ -43,15 +42,15 @@ use crate::sharing_nearby::{
     file_metadata, paired_key_result_frame, FileMetadata, IntroductionFrame,
 };
 use crate::utils::{
-    encode_point, gen_ecdsa_keypair, gen_random, hkdf_extract_expand, stream_read_exact,
-    to_four_digit_string, DeviceType, RemoteDeviceInfo,
+    aes_cbc_decrypt, aes_cbc_encrypt, encode_point, gen_ecdsa_keypair, gen_random,
+    hkdf_extract_expand, stream_read_exact, to_four_digit_string, DeviceType, RemoteDeviceInfo,
+    PROGRESS_INTERVAL,
 };
 use crate::{location_nearby_connections, sharing_nearby};
 
 type HmacSha256 = Hmac<Sha256>;
 
 const SANE_FRAME_LENGTH: i32 = 5 * 1024 * 1024;
-const SANITY_DURATION: Duration = Duration::from_micros(10);
 
 #[derive(Debug, Deserialize, Serialize, TS)]
 #[ts(export)]
@@ -67,6 +66,11 @@ pub struct OutboundRequest {
     sender: Sender<ChannelMessage>,
     receiver: Receiver<ChannelMessage>,
     payload: OutboundPayload,
+    /// The 4-byte length of the next frame (see InboundRequest)
+    length_buf: [u8; 4],
+    length_read: usize,
+    /// When progress was last reported to the front end
+    last_progress: Option<Instant>,
 }
 
 impl OutboundRequest {
@@ -101,13 +105,13 @@ impl OutboundRequest {
             sender,
             receiver,
             payload,
+            length_buf: [0; 4],
+            length_read: 0,
+            last_progress: None,
         }
     }
 
     pub async fn handle(&mut self) -> Result<(), anyhow::Error> {
-        // Buffer for the 4-byte length
-        let mut length_buf = [0u8; 4];
-
         tokio::select! {
             i = self.receiver.recv() => {
                 match i {
@@ -123,13 +127,7 @@ impl OutboundRequest {
                         debug!("outbound: got: {:?}", channel_msg);
                         match channel_msg.action {
                             Some(ChannelAction::CancelTransfer) => {
-                                self.update_state(
-                                    |e| {
-                                        e.state = State::Cancelled;
-                                    },
-                                    true,
-                                ).await;
-                                self.disconnection().await?;
+                                self.cancel().await?;
                                 return Err(anyhow!(crate::errors::AppError::NotAnError));
                             },
                             None => {
@@ -143,10 +141,18 @@ impl OutboundRequest {
                     }
                 }
             },
-            h = stream_read_exact(&mut self.socket, &mut length_buf) => {
-                h?;
-
-                self._handle(length_buf).await?
+            // A plain read, so bytes aren't lost when a channel message wins
+            n = self.socket.read(&mut self.length_buf[self.length_read..]) => {
+                let n = n?;
+                if n == 0 {
+                    return Err(std::io::Error::from(std::io::ErrorKind::UnexpectedEof).into());
+                }
+                self.length_read += n;
+                if self.length_read == self.length_buf.len() {
+                    self.length_read = 0;
+                    let length_buf = self.length_buf;
+                    self._handle(length_buf).await?
+                }
             }
         }
 
@@ -216,6 +222,25 @@ impl OutboundRequest {
         Ok(())
     }
 
+    /// Ways we can carry the transfer. QS_MEDIUMS (comma separated: hotspot,
+    /// direct, aware, ble, bluetooth) adds more, to find out what a phone offers.
+    fn offered_mediums() -> Vec<i32> {
+        let mut mediums = vec![Medium::WifiLan.into()];
+        if let Ok(extra) = std::env::var("QS_MEDIUMS") {
+            for name in extra.split(',').map(str::trim) {
+                match name {
+                    "hotspot" => mediums.push(Medium::WifiHotspot.into()),
+                    "direct" => mediums.push(Medium::WifiDirect.into()),
+                    "aware" => mediums.push(Medium::WifiAware.into()),
+                    "ble" => mediums.push(Medium::Ble.into()),
+                    "bluetooth" => mediums.push(Medium::Bluetooth.into()),
+                    _ => {}
+                }
+            }
+        }
+        mediums
+    }
+
     pub async fn send_connection_request(&mut self) -> Result<(), anyhow::Error> {
         let request = location_nearby_connections::OfflineFrame {
             version: Some(location_nearby_connections::offline_frame::Version::V1.into()),
@@ -233,7 +258,7 @@ impl OutboundRequest {
                         }
                         .serialize(),
                     ),
-                    mediums: vec![Medium::WifiLan.into()],
+                    mediums: Self::offered_mediums(),
                     ..Default::default()
                 }),
                 ..Default::default()
@@ -432,9 +457,7 @@ impl OutboundRequest {
         let msg_data = header_and_body.body;
         let key = self.state.decrypt_key.as_ref().unwrap();
 
-        let mut cipher = Cipher::new_256(key[..AES_256_KEY_LEN].try_into()?);
-        cipher.set_auto_padding(true);
-        let decrypted = cipher.cbc_decrypt(header_and_body.header.iv(), &msg_data);
+        let decrypted = aes_cbc_decrypt(key, header_and_body.header.iv(), &msg_data)?;
 
         let d2d_msg = DeviceToDeviceMessage::decode(&*decrypted)?;
 
@@ -527,6 +550,10 @@ impl OutboundRequest {
             location_nearby_connections::v1_frame::FrameType::KeepAlive => {
                 trace!("Sending keepalive");
                 self.send_keepalive(true).await?;
+            }
+            location_nearby_connections::v1_frame::FrameType::BandwidthUpgradeNegotiation => {
+                // Not acted on yet: the phone is offering another way to carry the transfer
+                info!("Phone offered a bandwidth upgrade: {:?}", v1_frame.bandwidth_upgrade_negotiation);
             }
             _ => {
                 error!("Unhandled offline frame encrypted: {:?}", offline);
@@ -775,6 +802,11 @@ impl OutboundRequest {
 
                     // Loop until we reached end of file
                     loop {
+                        if self.cancel_requested() {
+                            self.cancel().await?;
+                            return Err(anyhow!(crate::errors::AppError::NotAnError));
+                        }
+
                         // Workaround to limit scope of the immutable borrow on self
                         let (curr_state, buffer, bytes_read) = {
                             let curr_state = match self.state.transferred_files.get(&current) {
@@ -782,7 +814,7 @@ impl OutboundRequest {
                                 None => break,
                             };
 
-                            info!("> Currently sending {:?}", curr_state.file_url);
+                            debug!("> Currently sending {:?}", curr_state.file_url);
                             if curr_state.bytes_transferred == curr_state.total_size {
                                 debug!("File {current} finished");
                                 self.update_state(
@@ -816,10 +848,8 @@ impl OutboundRequest {
                             )
                         };
 
-                        let sending_buffer = buffer[..bytes_read].to_vec();
-                        info!(
-                            "> File ready: {bytes_read} bytes && {} && left to send: {} with current offset: {}",
-                            sending_buffer.len(),
+                        debug!(
+                            "> File ready: {bytes_read} bytes && left to send: {} with current offset: {}",
                             curr_state.total_size - curr_state.bytes_transferred,
 							curr_state.bytes_transferred
                         );
@@ -867,9 +897,12 @@ impl OutboundRequest {
                                     tmd.ack_bytes += bytes_read as u64;
                                 }
                             },
-                            true,
+                            false,
                         )
                         .await;
+                        let file_done = curr_state.bytes_transferred + bytes_read as i64
+                            == curr_state.total_size;
+                        self.report_progress(file_done).await;
 
                         // If we just sent the last bytes of the file, mark it as finished
                         if curr_state.bytes_transferred + bytes_read as i64 == curr_state.total_size
@@ -916,7 +949,7 @@ impl OutboundRequest {
                 );
                 self.update_state(
                     |e| {
-                        e.state = State::Disconnected;
+                        e.state = State::Rejected;
                     },
                     true,
                 )
@@ -955,10 +988,52 @@ impl OutboundRequest {
             }),
         };
 
-        if self.state.encryption_done {
+        if self.state.encrypt_key.is_some() {
             self.encrypt_and_send(&frame).await
         } else {
             self.send_frame(frame.encode_to_vec()).await
+        }
+    }
+
+    /// The user cancelled on this end.
+    async fn cancel(&mut self) -> Result<(), anyhow::Error> {
+        self.update_state(
+            |e| {
+                e.state = State::Cancelled;
+            },
+            true,
+        )
+        .await;
+
+        if self.state.encrypt_key.is_some() {
+            let cancel = sharing_nearby::Frame {
+                version: Some(sharing_nearby::frame::Version::V1.into()),
+                v1: Some(sharing_nearby::V1Frame {
+                    r#type: Some(sharing_nearby::v1_frame::FrameType::Cancel.into()),
+                    ..Default::default()
+                }),
+            };
+            self.send_encrypted_frame(&cancel).await?;
+        }
+        self.disconnection().await
+    }
+
+    /// Check for a cancel while the send loop has the task to itself.
+    fn cancel_requested(&mut self) -> bool {
+        use tokio::sync::broadcast::error::TryRecvError;
+        loop {
+            match self.receiver.try_recv() {
+                Ok(m) => {
+                    if m.direction == ChannelDirection::FrontToLib
+                        && m.id == self.state.id
+                        && m.action == Some(ChannelAction::CancelTransfer)
+                    {
+                        return true;
+                    }
+                }
+                Err(TryRecvError::Lagged(_)) => continue,
+                Err(_) => return false,
+            }
         }
     }
 
@@ -1131,9 +1206,7 @@ impl OutboundRequest {
         let msg_data = d2d_msg.encode_to_vec();
         let iv = gen_random(16);
 
-        let mut cipher = Cipher::new_256(&key[..AES_256_KEY_LEN].try_into().unwrap());
-        cipher.set_auto_padding(true);
-        let encrypted = cipher.cbc_encrypt(&iv, &msg_data);
+        let encrypted = aes_cbc_encrypt(key, &iv, &msg_data)?;
 
         let hb = HeaderAndBody {
             body: encrypted,
@@ -1228,6 +1301,18 @@ impl OutboundRequest {
         self.state.client_seq
     }
 
+    /// Tell the front end how many bytes have gone out, at most every
+    /// PROGRESS_INTERVAL unless `now` (a file just completed).
+    async fn report_progress(&mut self, now: bool) {
+        let due = self
+            .last_progress
+            .is_none_or(|t| t.elapsed() >= PROGRESS_INTERVAL);
+        if now || due {
+            self.last_progress = Some(Instant::now());
+            self.update_state(|_| {}, true).await;
+        }
+    }
+
     async fn update_state<F>(&mut self, f: F, inform: bool)
     where
         F: FnOnce(&mut InnerState),
@@ -1246,9 +1331,8 @@ impl OutboundRequest {
             meta: self.state.transfer_metadata.clone(),
             ..Default::default()
         });
-        // Add a small sleep timer to allow the Tokio runtime to have
-        // some spare time to process channel's message. Otherwise it
-        // get spammed by new requests. Currently set to 10 micro secs.
-        tokio::time::sleep(SANITY_DURATION).await;
+        // Let the front end's tasks run (a sleep here costs a 15.6 ms Windows
+        // timer tick per chunk; see InboundRequest::update_state)
+        tokio::task::yield_now().await;
     }
 }

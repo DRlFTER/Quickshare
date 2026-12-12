@@ -5,12 +5,15 @@ use tokio::sync::mpsc::Receiver;
 use tokio_util::sync::CancellationToken;
 use ts_rs::TS;
 
-use crate::channel::{ChannelDirection, ChannelMessage};
+use crate::channel::{ChannelAction, ChannelDirection, ChannelMessage};
 use crate::errors::AppError;
 use crate::hdl::{InboundRequest, OutboundPayload, OutboundRequest, State};
 use crate::utils::RemoteDeviceInfo;
 
 const INNER_NAME: &str = "TcpServer";
+const CONNECT_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(8);
+/// Enough in flight for ~50 MB/s at 80 ms round trip
+const SEND_BUFFER: usize = 4 * 1024 * 1024;
 
 #[derive(Debug, Deserialize, Serialize, TS)]
 #[ts(export)]
@@ -55,15 +58,25 @@ impl TcpServer {
                     break;
                 }
                 Some(i) = self.connect_receiver.recv() => {
-                    info!("{INNER_NAME}: connect_receiver: got {:?}", i);
-                    if let Err(e) = self.connect(cctk, i).await {
-                        error!("{INNER_NAME}: error sending: {}", e.to_string());
-                    }
+                    info!("{INNER_NAME}: sending to {}", i.addr);
+                    // On its own task, so sending never blocks receiving
+                    let endpoint_id = self.endpoint_id;
+                    let sender = self.sender.clone();
+                    tokio::spawn(async move {
+                        let id = i.id.clone();
+                        if let Err(e) = connect(endpoint_id, sender.clone(), cctk, i).await {
+                            error!("{INNER_NAME}: error sending: {e}");
+                            disconnected(&sender, id);
+                        }
+                    });
                 }
                 r = self.tcp_listener.accept() => {
                     match r {
                         Ok((socket, remote_addr)) => {
                             info!("{INNER_NAME}: new client: {remote_addr}");
+                            // Small protocol frames (handshake, keep-alive
+                            // replies) go out at once instead of waiting on Nagle
+                            let _ = socket.set_nodelay(true);
                             let esender = self.sender.clone();
                             let csender = self.sender.clone();
 
@@ -81,12 +94,7 @@ impl TcpServer {
                                                 }
 
                                                 if ir.state.state != State::Finished {
-                                                    let _ = esender.send(ChannelMessage {
-                                                        id: remote_addr.to_string(),
-                                                        direction: ChannelDirection::LibToFront,
-                                                        state: Some(State::Disconnected),
-                                                        ..Default::default()
-                                                    });
+                                                    disconnected(&esender, remote_addr.to_string());
                                                 }
                                                 error!("{INNER_NAME}: error while handling client: {e} ({:?})", ir.state.state);
                                                 break;
@@ -107,61 +115,111 @@ impl TcpServer {
 
         Ok(())
     }
+}
 
-    /// To be called inside a separate task if we want to handle concurrency
-    pub async fn connect(&self, ctk: CancellationToken, si: SendInfo) -> Result<(), anyhow::Error> {
-        debug!("{INNER_NAME}: Connecting to: {}", si.addr);
-        let socket = TcpStream::connect(si.addr.clone()).await?;
+fn disconnected(sender: &Sender<ChannelMessage>, id: String) {
+    let _ = sender.send(ChannelMessage {
+        id,
+        direction: ChannelDirection::LibToFront,
+        state: Some(State::Disconnected),
+        ..Default::default()
+    });
+}
 
-        let mut or = OutboundRequest::new(
-            self.endpoint_id,
-            socket,
-            si.id,
-            self.sender.clone(),
-            si.ob,
-            RemoteDeviceInfo {
-                device_type: crate::DeviceType::Unknown,
-                name: si.name,
+/// Resolves when the user cancels the transfer `id`.
+async fn cancel_for(commands: &mut tokio::sync::broadcast::Receiver<ChannelMessage>, id: &str) {
+    use tokio::sync::broadcast::error::RecvError;
+    loop {
+        match commands.recv().await {
+            Ok(m) => {
+                if m.direction == ChannelDirection::FrontToLib
+                    && m.id == id
+                    && m.action == Some(ChannelAction::CancelTransfer)
+                {
+                    return;
+                }
+            }
+            Err(RecvError::Lagged(_)) => continue,
+            Err(RecvError::Closed) => std::future::pending().await,
+        }
+    }
+}
+
+/// Run one outgoing transfer to completion. An `Err` means it never got going.
+async fn connect(
+    endpoint_id: [u8; 4],
+    sender: Sender<ChannelMessage>,
+    ctk: CancellationToken,
+    si: SendInfo,
+) -> Result<(), anyhow::Error> {
+    let mut commands = sender.subscribe();
+    let connecting = tokio::time::timeout(CONNECT_TIMEOUT, TcpStream::connect(si.addr.clone()));
+    let socket = tokio::select! {
+        socket = connecting => {
+            let socket = socket??;
+            let _ = socket.set_nodelay(true);
+            // Windows gives a socket 64 KB to send from and doesn't grow it for
+            // non-blocking sockets, so only 64 KB is ever in flight: ~7.5 MB/s
+            // on a fast Wi-Fi link with a few ms round trip (measured 2026-12-12,
+            // 700 MB in 93 s with the radio free; receiving the same file: 14 s)
+            let raw = socket2::SockRef::from(&socket);
+            let _ = raw.set_send_buffer_size(SEND_BUFFER);
+            info!("{INNER_NAME}: send buffer {} KB", raw.send_buffer_size().unwrap_or(0) / 1024);
+            socket
+        },
+        _ = cancel_for(&mut commands, &si.id) => {
+            let _ = sender.send(ChannelMessage {
+                id: si.id,
+                direction: ChannelDirection::LibToFront,
+                state: Some(State::Cancelled),
+                ..Default::default()
+            });
+            return Ok(());
+        }
+    };
+
+    let mut or = OutboundRequest::new(
+        endpoint_id,
+        socket,
+        si.id.clone(),
+        sender.clone(),
+        si.ob,
+        RemoteDeviceInfo {
+            device_type: crate::DeviceType::Unknown,
+            name: si.name,
+        },
+    );
+
+    // Send connection request
+    or.send_connection_request().await?;
+    // Send UKEY init
+    or.send_ukey2_client_init().await?;
+
+    loop {
+        tokio::select! {
+            _ = ctk.cancelled() => {
+                info!("{INNER_NAME}: tracker cancelled, breaking");
+                break;
             },
-        );
-
-        // Send connection request
-        or.send_connection_request().await?;
-        // Send UKEY init
-        or.send_ukey2_client_init().await?;
-
-        loop {
-            tokio::select! {
-                _ = ctk.cancelled() => {
-                    info!("{INNER_NAME}: tracker cancelled, breaking");
-                    break;
-                },
-                r = or.handle() => {
-                    if let Err(e) = r {
-                        match e.downcast_ref() {
-                            Some(AppError::NotAnError) => break,
-                            None => {
-                                if or.state.state == State::Initial {
-                                    break;
-                                }
-
-                                if or.state.state != State::Finished && or.state.state != State::Cancelled {
-                                    let _ = self.sender.clone().send(ChannelMessage {
-                                        id: si.addr,
-                                        direction: ChannelDirection::LibToFront,
-                                        state: Some(State::Disconnected),
-                                        ..Default::default()
-                                    });
-                                }
-                                error!("{INNER_NAME}: error while handling client: {e} ({:?})", or.state.state);
-                                break;
+            r = or.handle() => {
+                if let Err(e) = r {
+                    match e.downcast_ref() {
+                        Some(AppError::NotAnError) => break,
+                        None => {
+                            if !matches!(
+                                or.state.state,
+                                State::Finished | State::Cancelled | State::Rejected
+                            ) {
+                                disconnected(&sender, si.id.clone());
                             }
+                            error!("{INNER_NAME}: error while handling client: {e} ({:?})", or.state.state);
+                            break;
                         }
                     }
                 }
             }
         }
-
-        Ok(())
     }
+
+    Ok(())
 }

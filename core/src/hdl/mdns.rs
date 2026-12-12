@@ -12,7 +12,8 @@ use ts_rs::TS;
 use crate::utils::{gen_mdns_endpoint_info, gen_mdns_name, DeviceType};
 
 const INNER_NAME: &str = "MDnsServer";
-const TICK_INTERVAL: Duration = Duration::from_secs(60);
+/// How long `Visibility::Temporarily` lasts
+const TICK_INTERVAL: Duration = Duration::from_secs(10 * 60);
 const REANNOUNCE_INTERVAL: Duration = Duration::from_secs(10);
 
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize, TS)]
@@ -46,6 +47,11 @@ pub struct MDnsServer {
     ble_receiver: Receiver<()>,
     visibility_sender: Arc<Mutex<watch::Sender<Visibility>>>,
     visibility_receiver: watch::Receiver<Visibility>,
+    renamed: watch::Receiver<()>,
+    endpoint_id: [u8; 4],
+    service_port: u16,
+    /// Whether the records are announced right now
+    registered: std::sync::atomic::AtomicBool,
 }
 
 impl MDnsServer {
@@ -55,6 +61,7 @@ impl MDnsServer {
         ble_receiver: Receiver<()>,
         visibility_sender: Arc<Mutex<watch::Sender<Visibility>>>,
         visibility_receiver: watch::Receiver<Visibility>,
+        renamed: watch::Receiver<()>,
     ) -> Result<Self, anyhow::Error> {
         let services = Self::build_services(endpoint_id, service_port, DeviceType::Laptop)?;
 
@@ -67,17 +74,33 @@ impl MDnsServer {
             ble_receiver,
             visibility_sender,
             visibility_receiver,
+            renamed,
+            endpoint_id,
+            service_port,
+            registered: std::sync::atomic::AtomicBool::new(false),
         })
     }
 
+    fn lan_disabled() -> bool {
+        crate::utils::direct_only()
+    }
+
     fn register_all(&self) -> Result<(), anyhow::Error> {
+        if Self::lan_disabled() {
+            return Ok(());
+        }
         for si in &self.services {
             self.daemon.register(si.clone())?;
         }
+        self.registered
+            .store(true, std::sync::atomic::Ordering::Relaxed);
         Ok(())
     }
 
     fn resend_all(&self) -> Result<(), anyhow::Error> {
+        if Self::lan_disabled() || !self.registered.load(std::sync::atomic::Ordering::Relaxed) {
+            return Ok(());
+        }
         for si in &self.services {
             self.daemon.register_resend(si.get_fullname())?;
         }
@@ -85,6 +108,9 @@ impl MDnsServer {
     }
 
     fn unregister_all(&self) -> Result<(), anyhow::Error> {
+        if !self.registered.swap(false, std::sync::atomic::Ordering::Relaxed) {
+            return Ok(());
+        }
         for si in &self.services {
             let receiver = self.daemon.unregister(si.get_fullname())?;
             if let Ok(event) = receiver.recv() {
@@ -132,6 +158,19 @@ impl MDnsServer {
                             self.register_all()?;
                             interval.reset();
                         }
+                    }
+                }
+                Ok(()) = self.renamed.changed() => {
+                    // Withdraw the old records so phones drop the old name
+                    let visible = visibility != Visibility::Invisible;
+                    self.unregister_all()?;
+                    self.services = Self::build_services(
+                        self.endpoint_id,
+                        self.service_port,
+                        DeviceType::Laptop,
+                    )?;
+                    if visible {
+                        self.register_all()?;
                     }
                 }
                 r = self.ble_receiver.recv() => {

@@ -11,11 +11,19 @@ use rqs_lib::{State, Visibility, RQS};
 
 #[path = "diag.rs"]
 mod diag;
+#[path = "send.rs"]
+mod send;
 
 #[tokio::main]
 async fn main() -> Result<(), anyhow::Error> {
     if std::env::args().nth(1).as_deref() == Some("diag") {
         return diag::run().await;
+    }
+    if std::env::args().nth(1).as_deref() == Some("find") {
+        return send::find().await;
+    }
+    if std::env::args().nth(1).as_deref() == Some("send") {
+        return send::run(std::env::args().skip(2).collect()).await;
     }
 
     if std::env::var("RUST_LOG").is_err() {
@@ -82,23 +90,33 @@ async fn main() -> Result<(), anyhow::Error> {
                         body.push_str(&format!("  {t}\n"));
                     }
                     body.push_str(&format!(
-                        "\nPIN: {}\nCheck that it matches your phone.\n\nAccept?",
+                        "\nPIN: {}\nCheck that it matches your phone.\n",
                         meta.pin_code.unwrap_or_default()
                     ));
+                    let fast = meta.wifi_pause.clone();
+                    match &fast {
+                        Some(p) => body.push_str(&format!(
+                            "\nYes: accept, faster. This PC leaves {} until it's done \
+                             (about {} s instead of {} s).\nNo: accept.\nCancel: decline.",
+                            p.network, p.secs_paused, p.secs_shared
+                        )),
+                        None => body.push_str("\nAccept?"),
+                    }
 
                     let sender = sender.clone();
                     let id = msg.id.clone();
                     tokio::spawn(async move {
-                        let answer = tokio::task::spawn_blocking(move || ask_yes_no("Quick Share", &body))
+                        let three = fast.is_some();
+                        let answer = tokio::task::spawn_blocking(move || ask("Quick Share", &body, three))
                             .await
-                            .unwrap_or(false);
+                            .unwrap_or(Answer::Decline);
                         let _ = sender.send(ChannelMessage {
                             id,
                             direction: ChannelDirection::FrontToLib,
-                            action: Some(if answer {
-                                ChannelAction::AcceptTransfer
-                            } else {
-                                ChannelAction::RejectTransfer
+                            action: Some(match answer {
+                                Answer::Fast => ChannelAction::AcceptTransferFast,
+                                Answer::Accept => ChannelAction::AcceptTransfer,
+                                Answer::Decline => ChannelAction::RejectTransfer,
                             }),
                             ..Default::default()
                         });
@@ -139,30 +157,49 @@ async fn main() -> Result<(), anyhow::Error> {
     Ok(())
 }
 
+#[derive(Clone, Copy)]
+enum Answer {
+    /// Accept and pause Wi-Fi (only offered when `three`)
+    Fast,
+    Accept,
+    Decline,
+}
+
+/// Yes/No, or with `three` Yes (faster) / No (accept) / Cancel (decline).
 #[cfg(windows)]
-fn ask_yes_no(title: &str, body: &str) -> bool {
+fn ask(title: &str, body: &str, three: bool) -> Answer {
     use windows::core::HSTRING;
     use windows::Win32::UI::WindowsAndMessaging::{
-        MessageBoxW, IDYES, MB_ICONQUESTION, MB_SETFOREGROUND, MB_TOPMOST, MB_YESNO,
+        MessageBoxW, IDNO, IDYES, MB_ICONQUESTION, MB_SETFOREGROUND, MB_TOPMOST, MB_YESNO,
+        MB_YESNOCANCEL,
     };
+    let buttons = if three { MB_YESNOCANCEL } else { MB_YESNO };
     let r = unsafe {
         MessageBoxW(
             None,
             &HSTRING::from(body),
             &HSTRING::from(title),
-            MB_YESNO | MB_ICONQUESTION | MB_TOPMOST | MB_SETFOREGROUND,
+            buttons | MB_ICONQUESTION | MB_TOPMOST | MB_SETFOREGROUND,
         )
     };
-    r == IDYES
+    match (r, three) {
+        (IDYES, true) => Answer::Fast,
+        (IDYES, false) | (IDNO, true) => Answer::Accept,
+        _ => Answer::Decline,
+    }
 }
 
 #[cfg(not(windows))]
-fn ask_yes_no(_title: &str, body: &str) -> bool {
-    print!("{body} [y/N] ");
+fn ask(_title: &str, body: &str, three: bool) -> Answer {
+    print!("{body} [{}] ", if three { "f/y/N" } else { "y/N" });
     let _ = std::io::stdout().flush();
     let mut line = String::new();
     let _ = std::io::stdin().read_line(&mut line);
-    line.trim().eq_ignore_ascii_case("y")
+    match line.trim().to_ascii_lowercase().as_str() {
+        "f" if three => Answer::Fast,
+        "y" => Answer::Accept,
+        _ => Answer::Decline,
+    }
 }
 
 fn device_label() -> String {

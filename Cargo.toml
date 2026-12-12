@@ -1,9 +1,23 @@
 [workspace]
 resolver = "2"
-members = ["core"]
+members = ["core", "app"]
 
 [profile.release]
 lto = true
 opt-level = 3
 codegen-units = 1
 strip = true
+
+# Debug builds still run the dependencies (crypto, protobuf, tokio) optimised,
+# so a debug qs-receive measures close to real transfer speeds
+[profile.dev.package."*"]
+opt-level = 3
+
+# For quick UI iterations: cargo build -p quickshare --profile quick
+[profile.quick]
+inherits = "release"
+lto = false
+codegen-units = 16
+incremental = true
+opt-level = 2
+strip = false

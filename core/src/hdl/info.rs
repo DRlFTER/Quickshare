@@ -25,6 +25,8 @@ pub struct TransferMetadata {
 
     pub destination: Option<String>,
     pub files: Option<Vec<String>>,
+    /// Full destination path of each incoming file, in the same order
+    pub paths: Option<Vec<String>>,
 
     pub text_type: Option<TextPayloadType>,
     pub text_description: Option<String>,
@@ -32,4 +34,18 @@ pub struct TransferMetadata {
 
     pub total_bytes: u64,
     pub ack_bytes: u64,
+
+    /// Set when pausing this PC's Wi-Fi would make this transfer much faster
+    pub wifi_pause: Option<WifiPause>,
+}
+
+/// The offer to pause this PC's Wi-Fi for a faster direct link.
+#[derive(Debug, Clone, Default, PartialEq, Deserialize, Serialize, TS)]
+#[ts(export)]
+pub struct WifiPause {
+    /// The network that would be paused until the transfer ends
+    pub network: String,
+    /// Estimated seconds on the shared channel, and with Wi-Fi paused
+    pub secs_shared: u32,
+    pub secs_paused: u32,
 }

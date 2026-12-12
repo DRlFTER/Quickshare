@@ -1,0 +1,120 @@
+import { Theme } from "theme.slint";
+
+export component Caption inherits Text {
+    color: Theme.text-secondary;
+    font-size: 12px;
+}
+
+/// The Windows 11 push button. `flat` is the icon-only, background-less kind.
+export component Btn inherits Rectangle {
+    in property <string> text;
+    in property <image> icon;
+    in property <bool> accent;
+    in property <bool> flat;
+    in property <string> label;
+    callback clicked();
+
+    min-width: flat ? 32px : layout.preferred-width;
+    height: 32px;
+    border-radius: Theme.radius;
+    border-width: flat ? 0px : 1px;
+    border-color: accent ? transparent : (touch.has-hover ? Theme.control-edge : Theme.stroke);
+    background: flat ? (touch.has-hover ? Theme.subtle-hover : transparent)
+        : accent ? (touch.has-hover ? Theme.accent.with-alpha(0.9) : Theme.accent)
+        : (touch.has-hover ? Theme.control-hover : Theme.control);
+    transform-scale: touch.pressed ? 0.98 : 1.0;
+    animate transform-scale { duration: 100ms; easing: ease-out; }
+    animate background { duration: 80ms; }
+
+    accessible-role: button;
+    accessible-label: root.label != "" ? root.label : root.text;
+    accessible-action-default => { root.clicked(); }
+
+    layout := HorizontalLayout {
+        padding-left: root.flat ? 0px : 12px;
+        padding-right: root.flat ? 0px : 12px;
+        spacing: 8px;
+        alignment: center;
+
+        if root.icon.width > 0: Image {
+            source: root.icon;
+            width: 16px;
+            height: 16px;
+            y: (parent.height - self.height) / 2;
+            colorize: root.accent ? Theme.on-accent : Theme.text;
+        }
+        if root.text != "": Text {
+            text: root.text;
+            font-size: 14px;
+            color: root.accent ? Theme.on-accent.with-alpha(touch.pressed ? 0.7 : 1.0)
+                : (touch.pressed ? Theme.text-secondary : Theme.text);
+            vertical-alignment: center;
+            overflow: elide;
+        }
+    }
+
+    // Behind the touch area, so a click isn't swallowed. Clicking doesn't focus
+    // the button, so the ring only shows for keyboard users.
+    focus := FocusScope {
+        key-pressed(event) => {
+            if (event.text == " " || event.text == Key.Return) {
+                root.clicked();
+                return accept;
+            }
+            return reject;
+        }
+    }
+    touch := TouchArea {
+        clicked => { root.clicked(); }
+    }
+    if focus.has-focus: Rectangle {
+        border-width: 2px;
+        border-color: Theme.text;
+        border-radius: Theme.radius + 2px;
+        x: -2px;
+        y: -2px;
+        width: parent.width + 4px;
+        height: parent.height + 4px;
+    }
+}
+
+/// The round tile behind a device or app icon.
+export component Avatar inherits Rectangle {
+    in property <image> icon;
+    in property <length> glyph: 22px;
+    in property <bool> hovered;
+    in property <color> tint: transparent;
+    in property <color> edge: Theme.stroke;
+    border-radius: self.width / 2;
+    border-width: 1px;
+    border-color: edge;
+    background: tint != transparent ? tint : (hovered ? Theme.control-hover : Theme.card);
+
+    Image {
+        source: root.icon;
+        width: root.glyph;
+        height: root.glyph;
+        x: (parent.width - self.width) / 2;
+        y: (parent.height - self.height) / 2;
+        colorize: Theme.text;
+    }
+}
+
+/// Fades and rises into place when created
+export component Enter inherits Rectangle {
+    property <bool> shown: false;
+    opacity: shown ? 1 : 0;
+    animate opacity { duration: 220ms; easing: ease-out; }
+    // Not in init: a change before the first frame has nothing to animate from
+    Timer { interval: 30ms; running: !root.shown; triggered => { root.shown = true; } }
+}
+
+export global Icons {
+    /// 0 unknown, 1 phone, 2 tablet, 3 laptop
+    pure public function device(kind: int) -> image {
+        return kind == 1 ? @image-url("icons/phone.svg")
+            : kind == 2 ? @image-url("icons/tablet.svg")
+            : kind == 3 ? @image-url("icons/laptop.svg")
+            : @image-url("icons/unknown.svg");
+    }
+}

@@ -14,8 +14,12 @@ mod ble;
 pub use ble::*;
 #[cfg(all(feature = "experimental", target_os = "linux"))]
 mod blea;
+#[cfg(all(feature = "experimental", windows))]
+pub(crate) mod blea_windows;
 #[cfg(all(feature = "experimental", target_os = "linux"))]
 pub use blea::*;
+#[cfg(all(feature = "experimental", windows))]
+pub(crate) mod direct;
 mod inbound;
 pub use inbound::*;
 pub(crate) mod info;
@@ -25,6 +29,7 @@ mod mdns;
 pub use mdns::*;
 mod outbound;
 pub use outbound::*;
+pub(crate) mod upgrade;
 
 #[allow(dead_code)]
 #[derive(Debug, Clone, Default, Serialize, Deserialize, TS, PartialEq)]

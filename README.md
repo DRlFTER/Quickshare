@@ -1,0 +1,135 @@
+<div align="center">
+
+<img src="app/icons/icon.png" width="96" alt="">
+
+# Quick Share for Windows
+
+**Send files between Android and Windows, on any Wi-Fi adapter, or with no network at all.**
+
+[![CI](https://github.com/DRlFTER/Quickshare/actions/workflows/ci.yml/badge.svg)](https://github.com/DRlFTER/Quickshare/actions/workflows/ci.yml)
+[![Platform](https://img.shields.io/badge/platform-Windows%2011-0078d4)](#requirements)
+[![Built with Rust](https://img.shields.io/badge/built%20with-Rust-b7410e)](https://www.rust-lang.org)
+[![License: GPL v3](https://img.shields.io/badge/license-GPLv3-blue)](LICENSE)
+
+[Download](../../releases/latest) · [How to use](#using-it) · [Troubleshooting](#troubleshooting) · [Build](CONTRIBUTING.md)
+
+<br>
+
+<img src="docs/screenshot.png" width="360" alt="The main window: nearby devices, staged files and the Direct link switch">
+&nbsp;&nbsp;
+<img src="docs/screenshot-popup.png" width="320" alt="The popup: accept or decline an incoming transfer and follow its progress">
+
+</div>
+
+## Why
+
+Samsung's Quick Share app for Windows expects particular hardware, such as an
+Intel Wi-Fi adapter. This one is a small independent app that speaks the same
+protocol, so your phone's built-in Quick Share can see it. Nothing to install on
+the phone.
+
+## Features
+
+- **Both directions.** Files, photos, videos, text and links.
+- **No router needed.** With **Direct link** on, the phone finds the PC over
+  Bluetooth and the transfer moves to the PC's own Wi-Fi network.
+- **Safe to leave running.** Nothing arrives until you press Accept, and a PIN
+  lets you check you're talking to the right device.
+- **Fits Windows.** Drag files onto a device, paste with <kbd>Ctrl</kbd>+<kbd>V</kbd>,
+  or right-click in Explorer → *Send with Quick Share*.
+- **Light.** A native app of about 18 MB with no web view; a few MB of memory
+  while it waits in the tray.
+- **Local only.** No account, no Google or Samsung servers, no telemetry.
+
+## Requirements
+
+| | |
+|---|---|
+| **PC** | Windows 11, 64-bit. Windows 10 is untested. |
+| **Phone** | Android with Quick Share. Tested with a Galaxy S24. |
+| **With Direct link off** | Both on the same Wi-Fi network. Bluetooth helps the PC show up. |
+| **For Direct link** | Bluetooth with LE advertising, and Wi-Fi Direct. The switch is greyed out if your PC lacks them. |
+
+## Install
+
+1. Download `QuickShare-…-windows-x64.zip` from the [latest release](../../releases/latest).
+2. Extract it to a folder you'll keep. Startup, the Explorer menu and the
+   firewall rule all remember where the app is.
+3. Run `quickshare.exe`.
+
+The app isn't code-signed yet, so Windows may show **Windows protected your PC**.
+Choose **More info → Run anyway**, or [build it yourself](CONTRIBUTING.md). If a
+firewall warning appears in the app, press **Allow**.
+
+To start it with Windows, or add the Explorer menu entry, right-click the tray
+icon.
+
+## Using it
+
+### Phone → PC
+
+1. On the phone, select something, tap **Share → Quick Share**.
+2. Tap your PC.
+3. Press **Accept** on the PC. Files land in **Downloads**.
+
+### PC → phone
+
+1. On the phone, open Quick Share and set it to **Everyone**, with the screen on.
+2. On the PC, drop files onto the phone's icon (or click it and choose files).
+3. Accept on the phone.
+
+Phone not on the same Wi-Fi? Choose **Use this PC's Wi-Fi** and scan the QR code
+with the phone's camera.
+
+### Which connection does it use?
+
+| Direct link | Phone → PC | PC → phone |
+|---|---|---|
+| **On** (default) | Found over Bluetooth, sent over the PC's own Wi-Fi network | Shared Wi-Fi, or *Use this PC's Wi-Fi* |
+| **Off** | Over your shared Wi-Fi network | Shared Wi-Fi, or *Use this PC's Wi-Fi* |
+
+### Speed
+
+Measured once, with a 113 MB video from a Galaxy S24 to a laptop with a Realtek
+RTL8852BE. Yours will differ.
+
+| Situation | Speed |
+|---|---|
+| Direct link, PC also on a 2.4 GHz network | about 8 MB/s |
+| Direct link, PC's Wi-Fi disconnected | about 45 MB/s |
+
+For large files the app can offer **Faster**, which pauses the PC's Wi-Fi (and
+so its internet) until the transfer ends. It is still experimental.
+
+## Troubleshooting
+
+**The phone doesn't see the PC**
+- Turn on Bluetooth on the PC.
+- On Samsung phones, turn **Share with Apple devices** off in Quick Share
+  settings. While it's on, the phone may leave Wi-Fi when searching.
+- Check that both are on the same network, or turn **Direct link** on.
+- Set the PC to **Visible to everyone** (the menu at the bottom of the window).
+
+**The PC doesn't see the phone**
+- Set Quick Share on the phone to **Everyone** and keep the screen on.
+- Use **Use this PC's Wi-Fi** instead.
+
+**Something else** — the log is at `%LOCALAPPDATA%\QuickShare\quickshare.log`.
+Please [open an issue](../../issues/new/choose) and attach the relevant lines.
+
+## Uninstall
+
+Turn off the two tray menu options, choose **Quit**, then delete the folder. Left
+behind are the settings (`HKCU\Software\QuickShare`), the log folder
+(`%LOCALAPPDATA%\QuickShare`) and, if you pressed Allow, a firewall rule named
+*Quick Share*.
+
+## Credits and license
+
+Built on [RQuickShare](https://github.com/Martichou/rquickshare) by Martichou,
+which builds on the research in [NearDrop](https://github.com/grishka/NearDrop).
+The interface uses [Slint](https://slint.dev). Full list in [NOTICE.md](NOTICE.md).
+
+Licensed under [GPL-3.0-only](LICENSE).
+
+<sub>Unofficial project, not affiliated with Google or Samsung. Quick Share is a trademark of Google LLC.</sub>

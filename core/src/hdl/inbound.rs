@@ -1,23 +1,22 @@
 use std::fs::File;
-use std::time::Duration;
+use std::time::Instant;
 
 use anyhow::anyhow;
 use bytes::Bytes;
 use hmac::{Hmac, Mac};
-use libaes::{Cipher, AES_256_KEY_LEN};
 use p256::ecdh::diffie_hellman;
 use p256::elliptic_curve::sec1::{FromEncodedPoint, ToEncodedPoint};
 use p256::{EncodedPoint, PublicKey};
 use prost::Message;
 use rand::Rng;
 use sha2::{Digest, Sha256, Sha512};
-use tokio::io::AsyncWriteExt;
+use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::TcpStream;
 use tokio::sync::broadcast::{Receiver, Sender};
 
-use super::{InnerState, State};
+use super::{upgrade, InnerState, State};
 use crate::channel::{ChannelAction, ChannelDirection, ChannelMessage};
-use crate::hdl::info::{InternalFileInfo, TransferMetadata};
+use crate::hdl::info::{InternalFileInfo, TransferMetadata, WifiPause};
 use crate::hdl::{TextPayloadInfo, TextPayloadType};
 use crate::location_nearby_connections::payload_transfer_frame::{
     payload_header, PacketType, PayloadChunk, PayloadHeader,
@@ -34,15 +33,15 @@ use crate::securemessage::{
 };
 use crate::sharing_nearby::{paired_key_result_frame, text_metadata};
 use crate::utils::{
-    encode_point, gen_ecdsa_keypair, gen_random, get_download_dir, hkdf_extract_expand,
-    stream_read_exact, to_four_digit_string, DeviceType, RemoteDeviceInfo,
+    aes_cbc_decrypt, aes_cbc_encrypt, encode_point, gen_ecdsa_keypair, gen_random,
+    get_download_dir, hkdf_extract_expand, sanitize_file_name, stream_read_exact,
+    to_four_digit_string, DeviceType, RemoteDeviceInfo, PROGRESS_INTERVAL,
 };
 use crate::{location_nearby_connections, sharing_nearby};
 
 type HmacSha256 = Hmac<Sha256>;
 
 const SANE_FRAME_LENGTH: i32 = 5 * 1024 * 1024;
-const SANITY_DURATION: Duration = Duration::from_micros(10);
 
 #[derive(Debug)]
 pub struct InboundRequest {
@@ -50,13 +49,54 @@ pub struct InboundRequest {
     pub state: InnerState,
     sender: Sender<ChannelMessage>,
     receiver: Receiver<ChannelMessage>,
+    /// True when the phone reached us over Bluetooth, not the network
+    over_bluetooth: bool,
+    /// Our own Wi-Fi network has been offered to the phone
+    upgrade: Option<upgrade::Upgrade>,
+    /// Keeps that network up for as long as the transfer runs on it
+    hotspot: Option<upgrade::Hotspot>,
+    /// The phone has already been given a second chance to join
+    upgrade_retried: bool,
+    /// The user is being asked whether to pause this PC's Wi-Fi; our network
+    /// is offered once they answer, so it can start on the freed radio
+    offer_after_consent: bool,
+    /// The 4-byte length of the next frame, kept here because it can arrive in
+    /// pieces and reading it is interrupted by channel messages
+    length_buf: [u8; 4],
+    length_read: usize,
+    /// When progress was last reported to the front end
+    last_progress: Option<Instant>,
+}
+
+/// A transfer that ends early (cancel, disconnect, app quit) would otherwise
+/// leave half-written files in the download folder.
+impl Drop for InboundRequest {
+    fn drop(&mut self) {
+        for info in self.state.transferred_files.values_mut() {
+            // Close the handle before deleting
+            if info.file.take().is_some() && info.bytes_transferred < info.total_size {
+                if let Err(e) = std::fs::remove_file(&info.file_url) {
+                    warn!("Couldn't remove partial file {:?}: {e}", info.file_url);
+                }
+            }
+        }
+    }
 }
 
 impl InboundRequest {
     pub fn new(socket: TcpStream, id: String, sender: Sender<ChannelMessage>) -> Self {
         let receiver = sender.subscribe();
+        let over_bluetooth = socket.peer_addr().is_ok_and(|a| a.ip().is_loopback());
 
         Self {
+            over_bluetooth,
+            upgrade: None,
+            hotspot: None,
+            upgrade_retried: false,
+            offer_after_consent: false,
+            length_buf: [0; 4],
+            length_read: 0,
+            last_progress: None,
             socket,
             state: InnerState {
                 id,
@@ -72,9 +112,6 @@ impl InboundRequest {
     }
 
     pub async fn handle(&mut self) -> Result<(), anyhow::Error> {
-        // Buffer for the 4-byte length
-        let mut length_buf = [0u8; 4];
-
         tokio::select! {
             i = self.receiver.recv() => {
                 match i {
@@ -91,6 +128,22 @@ impl InboundRequest {
                         match channel_msg.action {
                             Some(ChannelAction::AcceptTransfer) => {
                                 self.accept_transfer().await?;
+                                if std::mem::take(&mut self.offer_after_consent) {
+                                    self.offer_direct_link(None).await;
+                                }
+                            },
+                            Some(ChannelAction::AcceptTransferFast) => {
+                                self.accept_transfer().await?;
+                                if std::mem::take(&mut self.offer_after_consent) {
+                                    let paused = match crate::wifi::pause().await {
+                                        Ok(p) => Some(p),
+                                        Err(e) => {
+                                            info!("Wi-Fi: couldn't pause it ({e}); sharing the channel");
+                                            None
+                                        }
+                                    };
+                                    self.offer_direct_link(paused).await;
+                                }
                             },
                             Some(ChannelAction::RejectTransfer) => {
                                 self.update_state(
@@ -125,10 +178,20 @@ impl InboundRequest {
                     }
                 }
             },
-            h = stream_read_exact(&mut self.socket, &mut length_buf) => {
-                h?;
-
-                self._handle(length_buf).await?
+            // A plain read, not read_exact: when a channel message wins the
+            // race, bytes already read must not be lost, or the stream falls
+            // out of step and the transfer fails.
+            n = self.socket.read(&mut self.length_buf[self.length_read..]) => {
+                let n = n?;
+                if n == 0 {
+                    return Err(std::io::Error::from(std::io::ErrorKind::UnexpectedEof).into());
+                }
+                self.length_read += n;
+                if self.length_read == self.length_buf.len() {
+                    self.length_read = 0;
+                    let length_buf = self.length_buf;
+                    self._handle(length_buf).await?
+                }
             }
         }
 
@@ -463,6 +526,60 @@ impl InboundRequest {
         Ok(())
     }
 
+    /// Bluetooth is slow, so offer the phone a Wi-Fi network of our own. If
+    /// that doesn't work out, the transfer carries on over Bluetooth.
+    /// `paused`: this PC's Wi-Fi, paused for this transfer (see crate::wifi).
+    async fn offer_direct_link(&mut self, paused: Option<crate::wifi::Paused>) {
+        // QS_OFFER_ALWAYS=1 also offers it on connections over the network (an experiment)
+        if !self.over_bluetooth && std::env::var_os("QS_OFFER_ALWAYS").is_none() {
+            return;
+        }
+        match upgrade::begin(paused).await {
+            Ok((offer, frame)) => match self.encrypt_and_send(&frame).await {
+                Ok(()) => self.upgrade = Some(offer),
+                Err(e) => warn!("Direct link: couldn't send the offer: {e}"),
+            },
+            Err(e) => info!("Direct link: not available ({e}); staying on Bluetooth"),
+        }
+    }
+
+    async fn process_bandwidth_upgrade(
+        &mut self,
+        frame: &location_nearby_connections::BandwidthUpgradeNegotiationFrame,
+    ) -> Result<(), anyhow::Error> {
+        use location_nearby_connections::bandwidth_upgrade_negotiation_frame::EventType;
+
+        match frame.event_type() {
+            EventType::LastWriteToPriorChannel => {
+                let Some(offer) = self.upgrade.take() else {
+                    return Ok(());
+                };
+                let (hotspot, stream) = offer.channel().await?;
+
+                self.encrypt_and_send(&upgrade::safe_to_close()).await?;
+                // The phone waits for this plain goodbye before it moves over
+                self.send_frame(upgrade::disconnection().encode_to_vec())
+                    .await?;
+
+                self.socket = stream;
+                self.hotspot = Some(hotspot);
+                info!("Direct link: transfer moved onto our own Wi-Fi network");
+            }
+            EventType::UpgradeFailure => {
+                self.upgrade = None;
+                if self.upgrade_retried {
+                    info!("Direct link: the phone couldn't join again; staying on Bluetooth");
+                } else {
+                    info!("Direct link: the phone couldn't join; offering the network once more");
+                    self.upgrade_retried = true;
+                    self.offer_direct_link(None).await;
+                }
+            }
+            other => debug!("Direct link: ignoring {other:?}"),
+        }
+        Ok(())
+    }
+
     async fn decrypt_and_process_secure_message(
         &mut self,
         smsg: &SecureMessage,
@@ -483,9 +600,7 @@ impl InboundRequest {
         let msg_data = header_and_body.body;
         let key = self.state.decrypt_key.as_ref().unwrap();
 
-        let mut cipher = Cipher::new_256(key[..AES_256_KEY_LEN].try_into()?);
-        cipher.set_auto_padding(true);
-        let decrypted = cipher.cbc_decrypt(header_and_body.header.iv(), &msg_data);
+        let decrypted = aes_cbc_decrypt(key, header_and_body.header.iv(), &msg_data)?;
 
         let d2d_msg = DeviceToDeviceMessage::decode(&*decrypted)?;
 
@@ -657,6 +772,8 @@ impl InboundRequest {
                                 current_offset as u64,
                             )?;
                             file_internal.bytes_transferred += chunk_size as i64;
+                            let file_done =
+                                file_internal.bytes_transferred == file_internal.total_size;
 
                             self.update_state(
                                 |e| {
@@ -664,9 +781,10 @@ impl InboundRequest {
                                         tmd.ack_bytes += chunk_size as u64;
                                     }
                                 },
-                                true,
+                                false,
                             )
                             .await;
+                            self.report_progress(file_done).await;
                         } else if (chunk.flags() & 1) == 1 {
                             self.state.transferred_files.remove(&payload_id);
                             if self.state.transferred_files.is_empty() {
@@ -697,6 +815,11 @@ impl InboundRequest {
             location_nearby_connections::v1_frame::FrameType::KeepAlive => {
                 trace!("Sending keepalive");
                 self.send_keepalive(true).await?;
+            }
+            location_nearby_connections::v1_frame::FrameType::BandwidthUpgradeNegotiation => {
+                if let Some(frame) = v1_frame.bandwidth_upgrade_negotiation.as_ref() {
+                    self.process_bandwidth_upgrade(frame).await?;
+                }
             }
             _ => {
                 error!("Unhandled offline frame encrypted: {:?}", offline);
@@ -753,7 +876,13 @@ impl InboundRequest {
             }
             State::ReceivedPairedKeyResult => {
                 debug!("Processing State::ReceivedPairedKeyResult");
-                self.process_introduction(v1_frame).await?;
+                // A phone can send other frames before the introduction. Failing
+                // on them drops the connection before the user is ever asked.
+                if v1_frame.introduction.is_none() {
+                    warn!("Waiting for the introduction, got {:?}", v1_frame.r#type());
+                } else {
+                    self.process_introduction(v1_frame).await?;
+                }
             }
             _ => {
                 info!(
@@ -823,29 +952,22 @@ impl InboundRequest {
             trace!("process_introduction: handling file_metadata");
             let mut files_name = Vec::with_capacity(introduction.file_metadata.len());
             let mut total_bytes: u64 = 0;
+            let mut paths = Vec::with_capacity(introduction.file_metadata.len());
 
             for file in &introduction.file_metadata {
-                info!("File name: {}", file.name());
+                // The name comes from the other device, so never use it as a path
+                let name = sanitize_file_name(file.name());
+                info!("File name: {name}");
 
-                let mut dest = get_download_dir();
-                dest.push(file.name());
-
-                info!("Destination: {:?}", dest);
-                if dest.exists() {
-                    let mut counter = 1;
-                    dest.pop();
-
-                    loop {
-                        dest.push(format!("{}_{}", counter, file.name()));
-                        if !dest.exists() {
-                            break;
-                        }
-                        dest.pop();
-                        counter += 1;
-                    }
-
-                    info!("New destination: {:?}", dest);
+                let mut dest = get_download_dir().join(&name);
+                let mut counter = 1;
+                while dest.exists()
+                    || self.state.transferred_files.values().any(|f| f.file_url == dest)
+                {
+                    dest = get_download_dir().join(format!("{counter}_{name}"));
+                    counter += 1;
                 }
+                info!("Destination: {:?}", dest);
 
                 let info = InternalFileInfo {
                     payload_id: file.payload_id(),
@@ -855,11 +977,15 @@ impl InboundRequest {
                     file: None,
                 };
                 total_bytes += info.total_size as u64;
+                paths.push(info.file_url.to_string_lossy().into_owned());
                 self.state.transferred_files.insert(file.payload_id(), info);
-                files_name.push(file.name().to_owned());
+                files_name.push(name);
             }
 
+            let wifi_pause = self.wifi_pause_offer(total_bytes).await;
+            self.offer_after_consent = wifi_pause.is_some();
             let metadata = TransferMetadata {
+                wifi_pause,
                 id: self.state.id.clone(),
                 destination: Some(
                     get_download_dir()
@@ -869,6 +995,7 @@ impl InboundRequest {
                 ),
                 source: self.state.remote_device_info.clone(),
                 files: Some(files_name),
+                paths: Some(paths),
                 pin_code: self.state.pin_code.clone(),
                 text_description: None,
                 total_bytes,
@@ -971,9 +1098,47 @@ impl InboundRequest {
                 sharing_nearby::connection_response_frame::Status::UnsupportedAttachmentType,
             ))
             .await?;
+            return Ok(());
+        }
+
+        // Offered now, so the phone joins while the user reads the request;
+        // or after they answer, if they are asked about pausing Wi-Fi
+        if !self.offer_after_consent {
+            self.offer_direct_link(None).await;
         }
 
         Ok(())
+    }
+
+    /// Whether to offer pausing this PC's Wi-Fi for this transfer: it comes
+    /// over Bluetooth (so it will move to our network), it is big enough for
+    /// that to matter, and the PC's 2.4 GHz Wi-Fi would slow our network down
+    /// (on an adapter that could otherwise use 5 GHz).
+    async fn wifi_pause_offer(&self, bytes: u64) -> Option<WifiPause> {
+        if !self.over_bluetooth {
+            return None;
+        }
+        let (secs_shared, secs_paused) = crate::wifi::pause_estimate(bytes)?;
+        // A transfer already on our network keeps it where it is
+        if upgrade::busy().await {
+            return None;
+        }
+        let home = tokio::task::spawn_blocking(crate::wifi::current)
+            .await
+            .ok()
+            .flatten()?;
+        if !home.worth_pausing() {
+            return None;
+        }
+        info!(
+            "Wi-Fi: offering to pause {} (about {secs_paused} s instead of {secs_shared} s)",
+            home.name
+        );
+        Some(WifiPause {
+            network: home.name,
+            secs_shared,
+            secs_paused,
+        })
     }
 
     async fn disconnection(&mut self) -> Result<(), anyhow::Error> {
@@ -1223,9 +1388,7 @@ impl InboundRequest {
         let msg_data = d2d_msg.encode_to_vec();
         let iv = gen_random(16);
 
-        let mut cipher = Cipher::new_256(&key[..AES_256_KEY_LEN].try_into().unwrap());
-        cipher.set_auto_padding(true);
-        let encrypted = cipher.cbc_encrypt(&iv, &msg_data);
+        let encrypted = aes_cbc_encrypt(key, &iv, &msg_data)?;
 
         let hb = HeaderAndBody {
             body: encrypted,
@@ -1320,6 +1483,18 @@ impl InboundRequest {
         self.state.client_seq
     }
 
+    /// Tell the front end how many bytes have arrived, at most every
+    /// PROGRESS_INTERVAL unless `now` (a file just completed).
+    async fn report_progress(&mut self, now: bool) {
+        let due = self
+            .last_progress
+            .is_none_or(|t| t.elapsed() >= PROGRESS_INTERVAL);
+        if now || due {
+            self.last_progress = Some(Instant::now());
+            self.update_state(|_| {}, true).await;
+        }
+    }
+
     async fn update_state<F>(&mut self, f: F, inform: bool)
     where
         F: FnOnce(&mut InnerState),
@@ -1339,9 +1514,9 @@ impl InboundRequest {
             meta: self.state.transfer_metadata.clone(),
             ..Default::default()
         });
-        // Add a small sleep timer to allow the Tokio runtime to have
-        // some spare time to process channel's message. Otherwise it
-        // get spammed by new requests. Currently set to 10 micro secs.
-        tokio::time::sleep(SANITY_DURATION).await;
+        // Let the front end's tasks run. This used to be a 10 microsecond
+        // sleep, but Windows rounds sleeps up to its 15.6 ms timer tick: after
+        // every 64 KB chunk, which capped the direct link at about 5 MB/s.
+        tokio::task::yield_now().await;
     }
 }

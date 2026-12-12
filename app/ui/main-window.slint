@@ -1,0 +1,1059 @@
+import { Theme } from "theme.slint";
+import { Btn, Caption, Avatar, Enter, Icons } from "components.slint";
+
+export struct DeviceRow {
+    id: string,
+    name: string,
+    /// 0 unknown, 1 phone, 2 tablet, 3 laptop
+    kind: int,
+    transfer-id: string,
+    /// 0 nothing, 1 connecting, 2 waiting, 3 sending, 4 sent, 5 declined, 6 cancelled, 7 failed
+    state: int,
+    progress: float,
+    status: string,
+    pin: string,
+}
+
+/// Soft glow while waiting for the other device to accept
+component Pulse inherits Rectangle {
+    property <bool> go: false;
+    property <float> t: go ? 1 : 0;
+    animate t { duration: 800ms; easing: ease-in-out; iteration-count: -1; direction: alternate; }
+    Timer { interval: 30ms; running: !root.go; triggered => { root.go = true; } }
+    x: 6px;
+    y: 6px;
+    width: 68px;
+    height: 68px;
+    border-radius: 34px;
+    border-width: 1px;
+    border-color: Theme.accent.with-alpha(t);
+    background: Theme.accent.with-alpha(t * 0.18);
+}
+
+/// A ring that grows outward and fades
+component Ripple inherits Rectangle {
+    in property <duration> wait;
+    property <bool> go: false;
+    property <float> p: go ? 1 : 0;
+    animate p { duration: 3s; delay: root.wait; easing: ease-out; iteration-count: -1; }
+    Timer { interval: 30ms; running: !root.go; triggered => { root.go = true; } }
+    width: 192px * (0.33 + 0.67 * p);
+    height: self.width;
+    x: (192px - self.width) / 2;
+    y: self.x;
+    border-radius: self.width / 2;
+    border-width: 1px;
+    border-color: Theme.accent.with-alpha(0.6 * (1 - p));
+}
+
+/// One device in the grid: the avatar with its progress ring.
+component DeviceBubble inherits Rectangle {
+    in property <DeviceRow> data;
+    in property <bool> staged;
+    in property <bool> drag-active;
+    in property <length> drag-x;
+    in property <length> drag-y;
+    out property <bool> targeted: root.drag-active
+        && root.drag-x >= bubble.absolute-position.x && root.drag-x < bubble.absolute-position.x + bubble.width
+        && root.drag-y >= bubble.absolute-position.y && root.drag-y < bubble.absolute-position.y + bubble.height;
+    callback pick(string);
+    callback cancel(string);
+    callback target-changed(bool);
+
+    property <bool> busy: data.state >= 1 && data.state <= 3;
+    property <bool> done: data.state == 4;
+    property <float> shown-progress: data.state == 3 ? data.progress : 0;
+
+    changed targeted => { root.target-changed(self.targeted); }
+
+    width: 112px;
+    height: 150px;
+
+    Enter {
+        bubble := Rectangle {
+            x: (parent.width - 80px) / 2;
+            y: 0;
+            width: 80px;
+            height: 80px;
+            transform-scale: root.targeted ? 1.12 : (touch.pressed ? 0.95 : 1.0);
+            animate transform-scale { duration: 220ms; easing: ease-out; }
+
+            if root.busy: Rectangle {
+                x: 0.5px;
+                y: 0.5px;
+                width: 79px;
+                height: 79px;
+                border-radius: 40px;
+                border-width: 3px;
+                border-color: Theme.stroke;
+            }
+            if root.done: Rectangle {
+                x: 0.5px;
+                y: 0.5px;
+                width: 79px;
+                height: 79px;
+                border-radius: 40px;
+                border-width: 3px;
+                border-color: Theme.success;
+            }
+            if root.shown-progress > 0 && root.shown-progress < 1: Path {
+                width: 80px;
+                height: 80px;
+                viewbox-width: 80;
+                viewbox-height: 80;
+                stroke: Theme.accent;
+                stroke-width: 3px;
+                stroke-line-cap: round;
+                MoveTo { x: 40; y: 2; }
+                ArcTo {
+                    radius-x: 38;
+                    radius-y: 38;
+                    x: 40 + 38 * Math.sin(root.shown-progress * 1turn);
+                    y: 40 - 38 * Math.cos(root.shown-progress * 1turn);
+                    large-arc: root.shown-progress > 0.5;
+                    sweep: true;
+                }
+            }
+            if root.shown-progress >= 1: Rectangle {
+                x: 0.5px;
+                y: 0.5px;
+                width: 79px;
+                height: 79px;
+                border-radius: 40px;
+                border-width: 3px;
+                border-color: Theme.accent;
+            }
+
+            Avatar {
+                x: 6px;
+                y: 6px;
+                width: 68px;
+                height: 68px;
+                glyph: 32px;
+                icon: Icons.device(root.data.kind);
+                hovered: touch.has-hover;
+                tint: root.targeted ? Theme.accent.with-alpha(0.25) : transparent;
+                edge: root.targeted ? Theme.accent : (touch.has-hover ? Theme.control-edge : Theme.stroke);
+            }
+            if root.data.state == 2: Pulse { }
+
+            if root.done: Rectangle {
+                x: 56px;
+                y: 56px;
+                width: 22px;
+                height: 22px;
+                border-radius: 11px;
+                background: Theme.success;
+                Image {
+                    source: @image-url("icons/check-small.svg");
+                    width: 12px;
+                    height: 12px;
+                    x: 5px;
+                    y: 5px;
+                    colorize: Theme.on-accent;
+                }
+            }
+
+            touch := TouchArea {
+                mouse-cursor: pointer;
+                clicked => {
+                    if (!root.busy) {
+                        root.pick(root.data.id);
+                    }
+                }
+            }
+            accessible-role: button;
+            accessible-label: "Send files to " + root.data.name;
+        }
+
+        if root.busy: Rectangle {
+            x: 76px;
+            y: -2px;
+            width: 22px;
+            height: 22px;
+            border-radius: 11px;
+            background: Theme.flyout;
+            border-width: 1px;
+            border-color: Theme.control-edge;
+            Image {
+                source: @image-url("icons/dismiss-small.svg");
+                width: 12px;
+                height: 12px;
+                x: 4.5px;
+                y: 4.5px;
+                colorize: Theme.text;
+            }
+            TouchArea {
+                mouse-cursor: pointer;
+                clicked => { root.cancel(root.data.transfer-id); }
+            }
+            accessible-role: button;
+            accessible-label: "Cancel sending to " + root.data.name;
+        }
+
+        Text {
+            x: 0;
+            y: 88px;
+            width: 112px;
+            height: 40px;
+            text: root.data.name;
+            font-size: 14px;
+            color: Theme.text;
+            wrap: word-wrap;
+            overflow: elide;
+            horizontal-alignment: center;
+        }
+        Caption {
+            x: 0;
+            y: 108px + (root.data.name.character-count > 14 ? 20px : 0px);
+            width: 112px;
+            text: root.data.status;
+            horizontal-alignment: center;
+        }
+        Caption {
+            x: 0;
+            y: 124px + (root.data.name.character-count > 14 ? 20px : 0px);
+            width: 112px;
+            text: root.data.pin != "" ? "PIN " + root.data.pin : "";
+            horizontal-alignment: center;
+        }
+    }
+}
+
+/// A text link in the accent colour
+component Link inherits Text {
+    callback clicked();
+    font-size: 12px;
+    color: touch.has-hover ? Theme.accent.with-alpha(0.8) : Theme.accent;
+    horizontal-alignment: center;
+    accessible-role: button;
+    accessible-action-default => { root.clicked(); }
+    touch := TouchArea {
+        mouse-cursor: pointer;
+        clicked => { root.clicked(); }
+    }
+}
+
+/// Shown while this PC hosts its own Wi-Fi and no device has turned up yet
+component OwnNetworkPanel inherits Rectangle {
+    /// 1 starting, 2 ready
+    in property <int> state;
+    in property <string> ssid;
+    in property <string> password;
+    in property <image> qr;
+    /// The 2.4 GHz network this PC could leave for full speed; empty if none
+    in property <string> can-pause;
+    /// The network this PC left for full speed; empty if it hasn't
+    in property <string> paused-from;
+    callback stop();
+    callback faster();
+
+    VerticalLayout {
+        alignment: center;
+        spacing: 16px;
+        HorizontalLayout {
+            alignment: center;
+            Rectangle {
+                width: 184px;
+                height: 184px;
+                background: #ffffff;
+                border-radius: Theme.radius-card;
+                border-width: 1px;
+                border-color: Theme.stroke;
+                if root.state == 2: Image {
+                    x: 12px;
+                    y: 12px;
+                    width: 160px;
+                    height: 160px;
+                    source: root.qr;
+                    image-rendering: pixelated;
+                    accessible-role: image;
+                    accessible-label: "Wi-Fi code for " + root.ssid;
+                }
+                if root.state != 2: Text {
+                    text: "Starting…";
+                    color: #0000009e;
+                    font-size: 14px;
+                    horizontal-alignment: center;
+                    vertical-alignment: center;
+                }
+            }
+        }
+        VerticalLayout {
+            spacing: 4px;
+            Text {
+                text: "Connect your phone to this PC's Wi-Fi";
+                font-size: 14px;
+                font-weight: 600;
+                color: Theme.text;
+                horizontal-alignment: center;
+            }
+            HorizontalLayout {
+                alignment: center;
+                Caption {
+                    text: root.state == 2
+                        ? "Scan the code with your phone's camera, or join " + root.ssid + " with the password " + root.password + ". Then set Quick Share to Everyone and your phone will appear here."
+                        : "Turning on this PC's Wi-Fi network…";
+                    wrap: word-wrap;
+                    horizontal-alignment: center;
+                    max-width: 300px;
+                }
+            }
+            if root.paused-from != "" || (root.state == 2 && root.can-pause != ""): HorizontalLayout {
+                alignment: center;
+                padding-top: 4px;
+                Caption {
+                    text: root.paused-from != ""
+                        ? "Full speed: this PC is off " + root.paused-from + " (no internet) until this network turns off."
+                        : "Sending big files? Faster takes this PC off " + root.can-pause + " (and the internet) while this network is on. About 4 times the speed.";
+                    wrap: word-wrap;
+                    horizontal-alignment: center;
+                    max-width: 300px;
+                }
+            }
+        }
+        HorizontalLayout {
+            alignment: center;
+            spacing: 8px;
+            if root.state == 2 && root.can-pause != "": Btn {
+                text: "Faster";
+                accent: true;
+                label: "Faster: leave " + root.can-pause + " while this network is on";
+                clicked => { root.faster(); }
+            }
+            Btn {
+                text: "Turn off";
+                clicked => { root.stop(); }
+            }
+        }
+    }
+}
+
+component Searching inherits Rectangle {
+    in property <bool> can-host;
+    in property <bool> can-wake;
+    callback use-own-network();
+    VerticalLayout {
+        alignment: center;
+        spacing: 24px;
+
+        Rectangle {
+            height: 192px;
+            Rectangle {
+                width: 192px;
+                height: 192px;
+                Ripple { wait: 0ms; }
+                Ripple { wait: 1s; }
+                Ripple { wait: 2s; }
+                Avatar {
+                    x: 64px;
+                    y: 64px;
+                    width: 64px;
+                    height: 64px;
+                    glyph: 32px;
+                    icon: @image-url("icons/laptop.svg");
+                }
+            }
+        }
+        VerticalLayout {
+            spacing: 4px;
+            Text {
+                text: "Looking for nearby devices";
+                font-size: 14px;
+                font-weight: 600;
+                color: Theme.text;
+                horizontal-alignment: center;
+            }
+            HorizontalLayout {
+                alignment: center;
+                Caption {
+                    text: root.can-wake
+                        ? "Unlock your phone and set Quick Share to Everyone. Drop files here to have them ready."
+                        : "This PC has no Bluetooth, so your phone may not appear by itself. Open Quick Share on it and keep the screen on.";
+                    wrap: word-wrap;
+                    horizontal-alignment: center;
+                    max-width: 288px;
+                }
+            }
+            if root.can-host: HorizontalLayout {
+                alignment: center;
+                padding-top: 8px;
+                Link {
+                    text: "Phone not on the same Wi-Fi? Use this PC's Wi-Fi";
+                    clicked => { root.use-own-network(); }
+                }
+            }
+        }
+    }
+}
+
+component Switch inherits Rectangle {
+    in property <bool> checked;
+    in property <string> label;
+    /// Greyed out and not clickable when false; hovering still reports
+    in property <bool> available: true;
+    callback toggled();
+    out property <bool> hover: touch.has-hover;
+    // Only as wide as it needs, so the device name gets the room
+    horizontal-stretch: 0;
+    border-radius: 6px;
+    background: touch.has-hover && root.available ? Theme.subtle-hover : transparent;
+    accessible-enabled: root.available;
+    accessible-role: switch;
+    accessible-checkable: true;
+    accessible-checked: root.checked;
+    accessible-label: root.label;
+
+    HorizontalLayout {
+        opacity: root.available ? 1 : 0.4;
+        padding: 8px;
+        padding-top: 6px;
+        padding-bottom: 6px;
+        spacing: 8px;
+        Caption {
+            text: root.label;
+            vertical-alignment: center;
+        }
+        Rectangle {
+            width: 36px;
+            height: 18px;
+            y: (parent.height - self.height) / 2;
+            border-radius: 9px;
+            border-width: 1px;
+            border-color: root.checked ? Theme.accent : Theme.text-secondary;
+            background: root.checked ? Theme.accent : transparent;
+            animate background, border-color { duration: 120ms; }
+            Rectangle {
+                width: 10px;
+                height: 10px;
+                border-radius: 5px;
+                y: (parent.height - self.height) / 2;
+                x: root.checked ? 22px : 4px;
+                background: root.checked ? #ffffff : Theme.text-secondary;
+                animate x { duration: 160ms; easing: ease-out; }
+                animate background { duration: 120ms; }
+            }
+        }
+    }
+    touch := TouchArea {
+        mouse-cursor: root.available ? pointer : default;
+        clicked => {
+            if (root.available) {
+                root.toggled();
+            }
+        }
+    }
+}
+
+/// The "Everyone / Everyone for 10 minutes / No one" chooser
+component VisibilityMenu inherits Rectangle {
+    in property <int> current;
+    in property <string> time-left;
+    callback chosen(int);
+    property <[{label: string, detail: string}]> choices: [
+        { label: "Everyone", detail: "Any device nearby can ask to send" },
+        { label: "Everyone for 10 minutes", detail: "Then hides again" },
+        { label: "No one", detail: "You can still send" },
+    ];
+
+    min-width: 196px;
+    height: 32px;
+    border-radius: Theme.radius;
+    border-width: 1px;
+    border-color: touch.has-hover ? Theme.control-edge : Theme.stroke;
+    background: touch.has-hover ? Theme.control-hover : Theme.control;
+    accessible-role: combobox;
+    accessible-label: "Let me be discovered by";
+    accessible-value: root.choices[root.current].label;
+
+    HorizontalLayout {
+        padding-left: 12px;
+        padding-right: 12px;
+        spacing: 8px;
+        Text {
+            text: root.current == 0 ? "Visible to everyone"
+                : root.current == 1 ? (root.time-left != "" ? "Visible for " + root.time-left : "Visible for 10 minutes")
+                : "Hidden from everyone";
+            font-size: 14px;
+            color: Theme.text;
+            vertical-alignment: center;
+        }
+        Rectangle { horizontal-stretch: 1; }
+        Image {
+            source: @image-url("icons/chevron-down.svg");
+            width: 14px;
+            height: 14px;
+            y: (parent.height - self.height) / 2;
+            colorize: Theme.text;
+        }
+    }
+    touch := TouchArea {
+        mouse-cursor: pointer;
+        clicked => { flyout.show(); }
+    }
+
+    flyout := PopupWindow {
+        x: 0;
+        y: -self.height - 6px;
+        width: 300px;
+        height: 3 * 52px + 8px;
+        close-policy: close-on-click-outside;
+
+        Rectangle {
+            background: Theme.flyout;
+            border-radius: Theme.radius-card;
+            border-width: 1px;
+            border-color: Theme.control-edge;
+        }
+        VerticalLayout {
+            padding: 4px;
+            for choice[i] in root.choices: Rectangle {
+                height: 52px;
+                border-radius: Theme.radius;
+                background: item.has-hover ? Theme.subtle-hover : transparent;
+                HorizontalLayout {
+                    padding: 8px;
+                    spacing: 8px;
+                    Rectangle {
+                        width: 20px;
+                        if i == root.current: Image {
+                            source: @image-url("icons/check.svg");
+                            width: 16px;
+                            height: 16px;
+                            y: (parent.height - self.height) / 2;
+                            colorize: Theme.text;
+                        }
+                    }
+                    VerticalLayout {
+                        alignment: center;
+                        Text {
+                            text: choice.label;
+                            font-size: 14px;
+                            color: Theme.text;
+                        }
+                        Caption { text: choice.detail; }
+                    }
+                }
+                item := TouchArea {
+                    clicked => {
+                        root.chosen(i);
+                        flyout.close();
+                    }
+                }
+            }
+        }
+    }
+}
+
+export component MainWindow inherits Window {
+    title: "Quick Share";
+    icon: @image-url("../icons/icon.png");
+    preferred-width: 420px;
+    preferred-height: 540px;
+    min-width: 360px;
+    min-height: 440px;
+    // Stays above other windows, so it's there to drop on
+    always-on-top: true;
+    background: Theme.base;
+    default-font-family: "Segoe UI Variable Text";
+
+    in property <string> device-name;
+    in property <string> default-name;
+    in property <bool> direct;
+    /// Why this PC can't do the direct link; empty if it can
+    in property <string> direct-blocked;
+    /// This PC can host its own network for phones that share none with it
+    in property <bool> can-host: true;
+    /// This PC has the Bluetooth that makes a phone show up while we search
+    in property <bool> can-wake: true;
+    in property <bool> firewall-blocked;
+    /// 0 everyone, 1 for 10 minutes, 2 no one
+    in property <int> visibility;
+    in property <string> time-left;
+    in property <[DeviceRow]> devices;
+    in property <bool> has-staged;
+    in property <bool> staged-many;
+    in property <string> staged-title;
+    in property <string> staged-detail;
+    in property <string> notice;
+    /// This PC's own Wi-Fi: 0 off, 1 starting, 2 ready
+    in property <int> own-network;
+    in property <string> own-ssid;
+    in property <string> own-password;
+    in property <image> own-qr;
+    /// The 2.4 GHz network this PC could leave so its own runs at full speed
+    in property <string> own-can-pause;
+    /// The network this PC left for that; empty if it hasn't
+    in property <string> own-paused-from;
+
+    // Files being dragged over the window, in window coordinates
+    in-out property <bool> drag-active;
+    in-out property <length> drag-x;
+    in-out property <length> drag-y;
+    in-out property <string> drop-target;
+
+    callback pick(string);
+    callback cancel(string);
+    callback clear-files();
+    callback set-visibility(int);
+    callback set-direct(bool);
+    callback allow-firewall();
+    callback rename(string);
+    callback open-downloads();
+    callback use-own-network();
+    callback stop-own-network();
+    callback own-network-faster();
+    callback paste();
+
+    property <bool> editing: false;
+    property <bool> abandoned: false;
+    property <bool> direct-hover: false;
+
+    init => { paste-scope.focus(); }
+    // Back to pasting once the name is no longer being edited
+    changed editing => {
+        if (!self.editing) {
+            paste-scope.focus();
+        }
+    }
+
+    // Ctrl+V adds files, a copied picture or text, as if dropped here
+    paste-scope := FocusScope {
+        key-pressed(event) => {
+            if (event.modifiers.control && (event.text == "v" || event.text == "V")) {
+                root.paste();
+                return accept;
+            }
+            return reject;
+        }
+    VerticalLayout {
+        // Nearby devices
+        area := Rectangle {
+            vertical-stretch: 1;
+            clip: true;
+
+            property <length> cell-w: 112px;
+            property <length> cell-h: 150px;
+            property <length> gap-x: 16px;
+            property <length> gap-y: 16px;
+            property <length> pad: 16px;
+            property <int> count: root.devices.length;
+            property <int> cols: Math.max(1, Math.floor((self.width - 32px + gap-x) / (cell-w + gap-x)));
+            property <int> rows: Math.ceil(count / cols);
+            property <length> content-h: rows * cell-h + Math.max(0, rows - 1) * gap-y + 2 * pad;
+
+            if root.devices.length == 0 && root.own-network == 0: Searching {
+                can-host: root.can-host;
+                can-wake: root.can-wake;
+                use-own-network => { root.use-own-network(); }
+            }
+            if root.devices.length == 0 && root.own-network != 0: OwnNetworkPanel {
+                state: root.own-network;
+                ssid: root.own-ssid;
+                password: root.own-password;
+                qr: root.own-qr;
+                can-pause: root.own-can-pause;
+                paused-from: root.own-paused-from;
+                stop => { root.stop-own-network(); }
+                faster => { root.own-network-faster(); }
+            }
+
+            if root.devices.length > 0: Flickable {
+                content-height: Math.max(area.content-h, area.height);
+                content-width: self.width;
+                interactive: false;
+                mouse-drag-pan-enabled: false;
+
+                for device[i] in root.devices: DeviceBubble {
+                    property <int> row-index: Math.floor(i / area.cols);
+                    property <int> col-index: i - row-index * area.cols;
+                    property <int> in-row: Math.min(area.cols, area.count - row-index * area.cols);
+                    data: device;
+                    staged: root.has-staged;
+                    drag-active: root.drag-active;
+                    drag-x: root.drag-x;
+                    drag-y: root.drag-y;
+                    x: (area.width - in-row * area.cell-w - (in-row - 1) * area.gap-x) / 2
+                        + col-index * (area.cell-w + area.gap-x);
+                    y: Math.max(0px, (area.height - area.content-h) / 2) + area.pad
+                        + row-index * (area.cell-h + area.gap-y);
+                    pick(id) => { root.pick(id); }
+                    cancel(id) => { root.cancel(id); }
+                    target-changed(on) => {
+                        if (on) {
+                            root.drop-target = device.id;
+                        } else if (root.drop-target == device.id) {
+                            root.drop-target = "";
+                        }
+                    }
+                }
+            }
+        }
+
+        // Files waiting for a device
+        if root.has-staged: HorizontalLayout {
+            padding-left: 16px;
+            padding-right: 16px;
+            padding-bottom: 8px;
+            Rectangle {
+                background: Theme.card;
+                border-width: 1px;
+                border-color: Theme.stroke;
+                border-radius: Theme.radius-card;
+                HorizontalLayout {
+                    padding: 12px;
+                    spacing: 12px;
+                    Image {
+                        source: root.staged-many ? @image-url("icons/documents.svg") : @image-url("icons/document.svg");
+                        width: 24px;
+                        height: 24px;
+                        y: (parent.height - self.height) / 2;
+                        colorize: Theme.text;
+                    }
+                    VerticalLayout {
+                        horizontal-stretch: 1;
+                        min-width: 0px;
+                        alignment: center;
+                        Text {
+                            text: root.staged-title;
+                            font-size: 14px;
+                            font-weight: 600;
+                            color: Theme.text;
+                            overflow: elide;
+                        }
+                        Caption { text: root.staged-detail; overflow: elide; }
+                    }
+                    Btn {
+                        flat: true;
+                        icon: @image-url("icons/dismiss.svg");
+                        label: "Remove files";
+                        y: (parent.height - self.height) / 2;
+                        clicked => { root.clear-files(); }
+                    }
+                }
+            }
+        }
+
+        if root.firewall-blocked: HorizontalLayout {
+            padding-left: 16px;
+            padding-right: 16px;
+            padding-bottom: 8px;
+            Rectangle {
+                background: Theme.card;
+                border-width: 1px;
+                border-color: Theme.stroke;
+                border-radius: Theme.radius-card;
+                VerticalLayout {
+                    padding: 12px;
+                    spacing: 6px;
+                    Text {
+                        text: "Windows Firewall is blocking Quick Share, so phones may not be able to connect.";
+                        font-size: 14px;
+                        color: Theme.text;
+                        wrap: word-wrap;
+                    }
+                    HorizontalLayout {
+                        alignment: start;
+                        Link {
+                            text: "Allow on local networks";
+                            clicked => { root.allow-firewall(); }
+                        }
+                    }
+                }
+            }
+        }
+
+        if root.notice != "": HorizontalLayout {
+            padding-left: 16px;
+            padding-right: 16px;
+            padding-bottom: 8px;
+            Rectangle {
+                background: Theme.card;
+                border-width: 1px;
+                border-color: Theme.stroke;
+                border-radius: Theme.radius-card;
+                HorizontalLayout {
+                    padding: 12px;
+                    spacing: 8px;
+                    Image {
+                        source: @image-url("icons/error.svg");
+                        width: 20px;
+                        height: 20px;
+                        y: (parent.height - self.height) / 2;
+                        colorize: Theme.text;
+                    }
+                    Text {
+                        text: root.notice;
+                        font-size: 14px;
+                        color: Theme.text;
+                        wrap: word-wrap;
+                        vertical-alignment: center;
+                    }
+                }
+            }
+        }
+
+        if root.own-network != 0 && root.devices.length > 0: HorizontalLayout {
+            padding-left: 16px;
+            padding-right: 16px;
+            padding-bottom: 8px;
+            Rectangle {
+                background: Theme.card;
+                border-width: 1px;
+                border-color: Theme.stroke;
+                border-radius: Theme.radius-card;
+                // The code stays up, so more phones can still join
+                HorizontalLayout {
+                    padding: 8px;
+                    spacing: 12px;
+                    Rectangle {
+                        width: 96px;
+                        height: 96px;
+                        background: #ffffff;
+                        border-radius: Theme.radius;
+                        if root.own-network == 2: Image {
+                            x: 6px;
+                            y: 6px;
+                            width: 84px;
+                            height: 84px;
+                            source: root.own-qr;
+                            image-rendering: pixelated;
+                            accessible-role: image;
+                            accessible-label: "Wi-Fi code for " + root.own-ssid;
+                        }
+                    }
+                    VerticalLayout {
+                        horizontal-stretch: 1;
+                        min-width: 0px;
+                        alignment: center;
+                        spacing: 2px;
+                        Text {
+                            text: "Sharing over this PC's Wi-Fi";
+                            font-size: 14px;
+                            font-weight: 600;
+                            color: Theme.text;
+                            overflow: elide;
+                        }
+                        Caption { text: "Network: " + root.own-ssid; overflow: elide; }
+                        Caption { text: "Password: " + root.own-password; overflow: elide; }
+                        if root.own-paused-from != "": Caption {
+                            text: "Full speed: off " + root.own-paused-from + " (no internet)";
+                            overflow: elide;
+                        }
+                        HorizontalLayout {
+                            padding-top: 6px;
+                            alignment: start;
+                            spacing: 8px;
+                            if root.own-network == 2 && root.own-can-pause != "": Btn {
+                                text: "Faster";
+                                accent: true;
+                                label: "Faster: leave " + root.own-can-pause + " while this network is on";
+                                clicked => { root.own-network-faster(); }
+                            }
+                            Btn {
+                                text: "Turn off";
+                                clicked => { root.stop-own-network(); }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        HorizontalLayout {
+            height: 22px;
+            padding-left: 16px;
+            padding-right: 16px;
+            spacing: 8px;
+            Caption {
+                horizontal-stretch: 1;
+                vertical-alignment: center;
+                overflow: elide;
+                text: root.drag-active
+                    ? (root.drop-target != "" ? "Release to send" : "Drop on a device to send")
+                    : root.direct-hover
+                        ? (root.direct-blocked != "" ? root.direct-blocked : root.direct
+                            ? "Phones connect over Bluetooth, then a direct Wi-Fi link"
+                            : "Phones connect over your Wi-Fi network")
+                        : root.devices.length > 0 ? "Drop or paste files, or click a device" : "";
+            }
+            if root.can-host && root.devices.length > 0 && root.own-network == 0 && !root.drag-active && !root.direct-hover: Link {
+                vertical-alignment: center;
+                text: "Phone not listed?";
+                clicked => { root.use-own-network(); }
+            }
+        }
+
+        // Everything you can change, at the bottom
+        Rectangle {
+            background: Theme.card;
+            Rectangle {
+                x: 0;
+                y: 0;
+                width: parent.width;
+                height: 1px;
+                background: Theme.stroke;
+            }
+            VerticalLayout {
+                padding-left: 16px;
+                padding-right: 12px;
+                padding-top: 10px;
+                padding-bottom: 12px;
+                spacing: 8px;
+
+                // Who this PC is, and the direct link
+                        HorizontalLayout {
+                    spacing: 10px;
+
+                    Avatar {
+                        width: 32px;
+                        height: 32px;
+                        y: (parent.height - self.height) / 2;
+                        glyph: 18px;
+                        icon: @image-url("icons/laptop.svg");
+                    }
+                    VerticalLayout {
+                        alignment: center;
+                        horizontal-stretch: 1;
+                        min-width: 0px;
+
+                        if !root.editing: Rectangle {
+                            height: 26px;
+                            Rectangle {
+                                name-box := Rectangle {
+                                    x: -6px;
+                                    width: Math.min(name-row.preferred-width, parent.width + 12px);
+                                    background: name-touch.has-hover ? Theme.subtle-hover : transparent;
+                                    border-radius: 4px;
+                                    name-row := HorizontalLayout {
+                                        padding-left: 6px;
+                                        padding-right: 6px;
+                                        spacing: 8px;
+                                        Text {
+                                            text: root.device-name;
+                                            font-size: 16px;
+                                            font-weight: 600;
+                                            color: Theme.text;
+                                            overflow: elide;
+                                            vertical-alignment: center;
+                                        }
+                                        Image {
+                                            source: @image-url("icons/edit.svg");
+                                            width: 16px;
+                                            height: 16px;
+                                            y: (parent.height - self.height) / 2;
+                                            colorize: Theme.text-secondary;
+                                            opacity: name-touch.has-hover ? 1 : 0;
+                                        }
+                                    }
+                                    name-touch := TouchArea {
+                                        mouse-cursor: pointer;
+                                        clicked => {
+                                            root.abandoned = false;
+                                            root.editing = true;
+                                        }
+                                    }
+                                    accessible-role: button;
+                                    accessible-label: "Rename this device: " + root.device-name;
+                                }
+                            }
+                        }
+                        if root.editing: FocusScope {
+                            height: 26px;
+                            capture-key-pressed(event) => {
+                                if (event.text == Key.Escape) {
+                                    root.abandoned = true;
+                                    root.editing = false;
+                                    return accept;
+                                }
+                                return reject;
+                            }
+                            Rectangle {
+                                background: Theme.control;
+                                border-radius: 4px;
+                                Rectangle {
+                                    y: parent.height - 2px;
+                                    height: 2px;
+                                    background: Theme.accent;
+                                }
+                                name-input := TextInput {
+                                    x: 6px;
+                                    width: parent.width - 12px;
+                                    vertical-alignment: center;
+                                    font-size: 16px;
+                                    font-weight: 600;
+                                    color: Theme.text;
+                                    selection-background-color: Theme.accent;
+                                    selection-foreground-color: Theme.on-accent;
+                                    single-line: true;
+                                    accessible-label: "Device name";
+                                    init => {
+                                        self.text = root.device-name;
+                                        self.focus();
+                                        self.select-all();
+                                    }
+                                    accepted => {
+                                        root.editing = false;
+                                        if (self.text != root.device-name) {
+                                            root.rename(self.text);
+                                        }
+                                    }
+                                    changed has-focus => {
+                                        if (!self.has-focus && root.editing) {
+                                            root.editing = false;
+                                            if (!root.abandoned && self.text != root.device-name) {
+                                                root.rename(self.text);
+                                            }
+                                        }
+                                    }
+                                }
+                                if name-input.text == "": Text {
+                                    x: 6px;
+                                    text: root.default-name;
+                                    font-size: 16px;
+                                    font-weight: 600;
+                                    color: Theme.text-secondary;
+                                    vertical-alignment: center;
+                                }
+                            }
+                        }
+                    }
+                    Switch {
+                        label: "Direct link";
+                        checked: root.direct;
+                        available: root.direct-blocked == "";
+                        toggled => { root.set-direct(!root.direct); }
+                        changed hover => { root.direct-hover = self.hover; }
+                    }
+                }
+
+
+                HorizontalLayout {
+                    spacing: 8px;
+                    VisibilityMenu {
+                        current: root.visibility;
+                        time-left: root.time-left;
+                        chosen(i) => { root.set-visibility(i); }
+                    }
+                    Rectangle { horizontal-stretch: 1; }
+                    Btn {
+                        text: "Downloads";
+                        icon: @image-url("icons/download.svg");
+                        clicked => { root.open-downloads(); }
+                    }
+                }
+            }
+        }
+    }
+    }
+
+    if root.drag-active: Rectangle {
+        x: 4px;
+        y: 4px;
+        width: parent.width - 8px;
+        height: parent.height - 8px;
+        border-width: 2px;
+        border-color: Theme.accent;
+        border-radius: 8px;
+    }
+}

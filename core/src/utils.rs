@@ -2,6 +2,8 @@ use std::net::Ipv4Addr;
 use std::path::{Path, PathBuf};
 
 use anyhow::anyhow;
+use cbc::cipher::block_padding::Pkcs7;
+use cbc::cipher::{BlockDecryptMut, BlockEncryptMut, KeyIvInit};
 use base64::engine::general_purpose::URL_SAFE_NO_PAD;
 use base64::Engine;
 use bytes::Bytes;
@@ -86,22 +88,29 @@ pub fn gen_mdns_name(endpoint_id: [u8; 4]) -> String {
     URL_SAFE_NO_PAD.encode(&name_b)
 }
 
-pub fn gen_mdns_endpoint_info(device_type: u8, device_name: &str) -> String {
+/// Random bytes in the endpoint info that stay the same while we run
+static ENDPOINT_IDENTITY: std::sync::LazyLock<[u8; 16]> =
+    std::sync::LazyLock::new(|| rand::rng().random());
+
+/// Who we are, as shown to nearby devices. The same bytes go in the mDNS record
+/// and the Bluetooth beacon.
+pub fn endpoint_info(device_type: u8, device_name: &str) -> Vec<u8> {
     let mut record = Vec::new();
 
     // 1 byte: Version(3 bits)|Visibility(1 bit)|Device Type(3 bits)|Reserved(1 bits)
     // Device types: unknown=0, phone=1, tablet=2, laptop=3
     record.push(device_type << 1);
+    record.extend_from_slice(ENDPOINT_IDENTITY.as_slice());
 
-    let unknown_bytes = rand::rng().random::<[u8; 16]>();
-    record.extend_from_slice(&unknown_bytes);
+    let name = device_name.as_bytes();
+    let name = &name[..name.len().min(255)];
+    record.push(name.len() as u8);
+    record.extend_from_slice(name);
+    record
+}
 
-    let device_name = device_name.as_bytes();
-    let length = device_name.len() as u8;
-    record.push(length);
-    record.extend_from_slice(device_name);
-
-    URL_SAFE_NO_PAD.encode(&record)
+pub fn gen_mdns_endpoint_info(device_type: u8, device_name: &str) -> String {
+    URL_SAFE_NO_PAD.encode(endpoint_info(device_type, device_name))
 }
 
 pub fn parse_mdns_endpoint_info(encoded_str: &str) -> Result<(DeviceType, String), anyhow::Error> {
@@ -130,6 +139,28 @@ pub async fn stream_read_exact(
         Ok(_) => Ok(()),
         Err(e) => Err(e.into()),
     }
+}
+
+/// How often a running transfer tells the front end how far it has got. Every
+/// chunk would be 10-20 messages a second on a fast link, for no visible gain.
+pub const PROGRESS_INTERVAL: std::time::Duration = std::time::Duration::from_millis(100);
+
+/// AES-256-CBC with PKCS#7 padding, as the secure channel uses it. The
+/// RustCrypto implementation uses the CPU's AES instructions (about 15x faster
+/// than the libaes crate used before, same output).
+pub fn aes_cbc_encrypt(key: &[u8], iv: &[u8], data: &[u8]) -> Result<Vec<u8>, anyhow::Error> {
+    let key = key.get(..32).ok_or_else(|| anyhow!("AES key too short"))?;
+    let enc = cbc::Encryptor::<aes::Aes256>::new_from_slices(key, iv)
+        .map_err(|e| anyhow!("AES setup: {e}"))?;
+    Ok(enc.encrypt_padded_vec_mut::<Pkcs7>(data))
+}
+
+pub fn aes_cbc_decrypt(key: &[u8], iv: &[u8], data: &[u8]) -> Result<Vec<u8>, anyhow::Error> {
+    let key = key.get(..32).ok_or_else(|| anyhow!("AES key too short"))?;
+    let dec = cbc::Decryptor::<aes::Aes256>::new_from_slices(key, iv)
+        .map_err(|e| anyhow!("AES setup: {e}"))?;
+    dec.decrypt_padded_vec_mut::<Pkcs7>(data)
+        .map_err(|_| anyhow!("AES: bad padding"))
 }
 
 pub fn gen_ecdsa_keypair() -> (SecretKey, PublicKey) {
@@ -206,6 +237,30 @@ pub fn get_download_dir() -> PathBuf {
     Path::new("/").to_path_buf()
 }
 
+/// Reduce a sender-supplied file name to a plain name that is safe to create
+/// inside the download folder: no directories, drive letters or device names.
+pub fn sanitize_file_name(name: &str) -> String {
+    let last = name.rsplit(['/', '\\']).next().unwrap_or_default();
+    let mut safe: String = last
+        .chars()
+        .map(|c| if c.is_control() || "<>:\"|?*".contains(c) { '_' } else { c })
+        .collect();
+    // Windows drops trailing dots and spaces, which would turn ".. " into ".."
+    safe.truncate(safe.trim_end_matches(['.', ' ']).len());
+    if safe.is_empty() {
+        return "file".to_owned();
+    }
+
+    let stem = safe.split('.').next().unwrap_or_default().trim_end().to_ascii_uppercase();
+    let numbered_device = stem.len() == 4
+        && (stem.starts_with("COM") || stem.starts_with("LPT"))
+        && stem.ends_with(|c: char| c.is_ascii_digit());
+    if numbered_device || matches!(stem.as_str(), "CON" | "PRN" | "AUX" | "NUL") {
+        safe.insert(0, '_');
+    }
+    safe
+}
+
 /// Stop mDNS from using link-local (169.254.x.x) addresses. Windows creates
 /// these for its virtual Wi-Fi Direct adapters; a phone can't reach them.
 pub fn skip_unusable_interfaces(daemon: &mdns_sd::ServiceDaemon) {
@@ -222,8 +277,49 @@ pub fn skip_unusable_interfaces(daemon: &mdns_sd::ServiceDaemon) {
     }
 }
 
-/// Name shown to other devices. Overridable with the QS_DEVICE_NAME env var.
+static CUSTOM_NAME: std::sync::RwLock<Option<String>> = std::sync::RwLock::new(None);
+
+/// When set, we aren't announced on the network, so phones can only find us
+/// over Bluetooth and the transfer moves onto our own Wi-Fi network.
+static DIRECT_ONLY: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+pub fn direct_only() -> bool {
+    // QS_NO_LAN=1 forces it, for testing
+    DIRECT_ONLY.load(std::sync::atomic::Ordering::Relaxed)
+        || std::env::var_os("QS_NO_LAN").is_some_and(|v| v != "0")
+}
+
+pub(crate) fn set_direct_only(on: bool) {
+    DIRECT_ONLY.store(on, std::sync::atomic::Ordering::Relaxed);
+}
+
+/// Longest name we advertise; the encoded form has to fit one mDNS text record
+const MAX_NAME_CHARS: usize = 40;
+
+/// A user's choice of name, tidied up. `None` means use the computer's name.
+fn clean_device_name(name: &str) -> Option<String> {
+    let printable: String = name.chars().filter(|c| !c.is_control()).collect();
+    let short: String = printable.trim().chars().take(MAX_NAME_CHARS).collect();
+    Some(short.trim_end().to_owned()).filter(|n| !n.is_empty())
+}
+
+pub(crate) fn set_custom_device_name(name: Option<&str>) {
+    if let Ok(mut custom) = CUSTOM_NAME.write() {
+        *custom = name.and_then(clean_device_name);
+    }
+}
+
+/// Name shown to other devices: the user's choice, else the computer's name.
 pub fn device_name() -> String {
+    CUSTOM_NAME
+        .read()
+        .ok()
+        .and_then(|n| n.clone())
+        .unwrap_or_else(default_device_name)
+}
+
+/// The computer's name. Overridable with the QS_DEVICE_NAME env var.
+pub fn default_device_name() -> String {
     if let Ok(n) = std::env::var("QS_DEVICE_NAME") {
         if !n.trim().is_empty() {
             return n.trim().to_owned();
@@ -300,6 +396,63 @@ pub fn is_not_self_ip(ip_address: &Ipv4Addr) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn test_sanitize_file_name() {
+        for (input, expected) in [
+            ("photo.jpg", "photo.jpg"),
+            (r"..\..\evil.exe", "evil.exe"),
+            ("../../etc/passwd", "passwd"),
+            (r"C:\Windows\x.dll", "x.dll"),
+            ("C:x.dll", "C_x.dll"),
+            ("..", "file"),
+            (".. ", "file"),
+            ("", "file"),
+            ("a<b>.txt", "a_b_.txt"),
+            ("nul.txt", "_nul.txt"),
+            ("COM1", "_COM1"),
+            (".gitignore", ".gitignore"),
+        ] {
+            assert_eq!(sanitize_file_name(input), expected, "input {input:?}");
+        }
+    }
+
+    #[test]
+    fn custom_names_are_tidied_and_fit_an_mdns_record() {
+        assert_eq!(
+            clean_device_name("  Study\tPC \n").as_deref(),
+            Some("StudyPC")
+        );
+        assert_eq!(clean_device_name("   "), None);
+
+        let long = clean_device_name(&"\u{1F4BB}".repeat(200)).unwrap();
+        assert_eq!(long.chars().count(), MAX_NAME_CHARS);
+        // "n=" plus the value must fit the 255 byte limit
+        assert!(gen_mdns_endpoint_info(3, &long).len() + 2 <= 255);
+    }
+
+    #[test]
+    fn aes_cbc_matches_nist_and_round_trips() {
+        // NIST SP 800-38A F.2.5, first block of CBC-AES256
+        let key = hex::decode("603deb1015ca71be2b73aef0857d77811f352c073b6108d72d9810a30914dff4")
+            .unwrap();
+        let iv = hex::decode("000102030405060708090a0b0c0d0e0f").unwrap();
+        let plain = hex::decode("6bc1bee22e409f96e93d7e117393172a").unwrap();
+
+        let enc = aes_cbc_encrypt(&key, &iv, &plain).unwrap();
+        // One block of data plus one block of PKCS#7 padding
+        assert_eq!(enc.len(), 32);
+        assert_eq!(hex::encode(&enc[..16]), "f58c4c04d6e5f1ba779eabfb5f7bfbd6");
+        assert_eq!(aes_cbc_decrypt(&key, &iv, &enc).unwrap(), plain);
+
+        let big: Vec<u8> = (0..65_541u32).map(|i| i as u8).collect();
+        let enc = aes_cbc_encrypt(&key, &iv, &big).unwrap();
+        assert_eq!(aes_cbc_decrypt(&key, &iv, &enc).unwrap(), big);
+        // A tampered last block fails instead of returning garbage
+        let mut bad = enc.clone();
+        *bad.last_mut().unwrap() ^= 0xff;
+        assert!(aes_cbc_decrypt(&key, &iv, &bad).is_err());
+    }
 
     #[test]
     fn test_gen_and_parse_mdns_info() {

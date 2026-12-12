@@ -1,0 +1,40 @@
+name: Bug report
+description: Something doesn't work
+labels: [bug]
+body:
+  - type: textarea
+    id: what
+    attributes:
+      label: What happened?
+      description: What did you do, what did you expect, and what happened instead?
+    validations:
+      required: true
+  - type: input
+    id: phone
+    attributes:
+      label: Phone
+      placeholder: Galaxy S24, Android 16
+    validations:
+      required: true
+  - type: input
+    id: pc
+    attributes:
+      label: PC
+      placeholder: Windows 11 24H2, Realtek RTL8852BE
+    validations:
+      required: true
+  - type: dropdown
+    id: direction
+    attributes:
+      label: Direction
+      options: [Phone to PC, PC to phone, Both, Not about a transfer]
+    validations:
+      required: true
+  - type: textarea
+    id: log
+    attributes:
+      label: Log
+      description: >
+        From %LOCALAPPDATA%\QuickShare\quickshare.log. It can contain device
+        names, file names and network addresses, so remove anything private first.
+      render: text

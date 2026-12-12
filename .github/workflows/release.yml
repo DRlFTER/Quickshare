@@ -1,0 +1,66 @@
+name: Release
+
+# Push a version tag (v1.2.3) to publish a release
+on:
+  push:
+    tags: ["v*"]
+
+permissions:
+  contents: write
+
+jobs:
+  release:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: Swatinem/rust-cache@v2
+
+      - name: Check the tag matches the app version
+        shell: pwsh
+        run: |
+          $version = (Select-String -Path app/Cargo.toml -Pattern '^version = "(.+)"').Matches[0].Groups[1].Value
+          if ("v$version" -ne $env:GITHUB_REF_NAME) {
+            throw "Tag $env:GITHUB_REF_NAME doesn't match app/Cargo.toml ($version)"
+          }
+
+      - name: Test
+        run: cargo test --workspace --locked
+
+      - name: Build
+        run: cargo build --release --locked -p quickshare
+
+      - name: Package the portable zip
+        shell: pwsh
+        run: |
+          $name = "QuickShare-$env:GITHUB_REF_NAME-windows-x64"
+          New-Item -ItemType Directory $name | Out-Null
+          Copy-Item target/release/quickshare.exe, LICENSE, NOTICE.md, README.md $name
+          ./scripts/third-party-licenses.ps1 "$name/THIRD-PARTY-LICENSES.txt"
+          Compress-Archive -Path $name -DestinationPath "$name.zip"
+          $hash = (Get-FileHash "$name.zip" -Algorithm SHA256).Hash.ToLower()
+          "$hash  $name.zip" | Out-File -Encoding ascii "$name.zip.sha256"
+
+      - name: Take this version's notes from the changelog
+        shell: pwsh
+        run: |
+          $version = $env:GITHUB_REF_NAME.TrimStart("v")
+          $notes = @()
+          $inside = $false
+          foreach ($line in Get-Content CHANGELOG.md -Encoding UTF8) {
+            if ($line -match '^## \[') { $inside = $line -like "## ``[$version``]*"; continue }
+            if ($line -match '^\[.+\]:') { continue }
+            if ($inside) { $notes += $line }
+          }
+          if (-not ($notes -join "").Trim()) { throw "CHANGELOG.md has no notes for $version" }
+          $notes | Out-File -Encoding utf8 release-notes.md
+
+      - name: Publish the release
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release create $env:GITHUB_REF_NAME `
+            (Get-ChildItem QuickShare-*.zip, QuickShare-*.sha256).FullName `
+            --title "Quick Share for Windows $env:GITHUB_REF_NAME" `
+            --notes-file release-notes.md `
+            --verify-tag

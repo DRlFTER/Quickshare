@@ -1,0 +1,329 @@
+import { Theme } from "theme.slint";
+import { Btn, Caption, Avatar, Icons } from "components.slint";
+
+export enum CardPhase { asking, working, file, text, over }
+
+export struct CardRow {
+    id: string,
+    peer: string,
+    kind: int,
+    heading: string,
+    phase: CardPhase,
+    /// The file name, or what the text is about
+    label: string,
+    detail: string,
+    pin: string,
+    progress: float,
+    /// Not while it's sending
+    can-close: bool,
+    preview: string,
+    link: bool,
+    wifi: bool,
+    thumb: image,
+    has-thumb: bool,
+    can-open: bool,
+    /// When pausing this PC's Wi-Fi is offered: what it gains and costs
+    fast: string,
+    /// The thumbnail is a video's
+    video: bool,
+}
+
+component Card inherits Rectangle {
+    in property <CardRow> data;
+    in property <bool> first;
+    callback respond(string, bool);
+    callback respond-fast(string);
+    callback cancel(string);
+    callback dismiss(string);
+    callback copy-text(string);
+    callback open-link(string);
+    callback show-file(string);
+    callback open-file(string);
+
+    property <bool> shown: false;
+    opacity: shown ? 1 : 0;
+    animate opacity { duration: 220ms; easing: ease-out; }
+    init => { self.shown = true; }
+
+    VerticalLayout {
+        if !root.first: Rectangle {
+            height: 1px;
+            background: Theme.stroke;
+        }
+
+        VerticalLayout {
+            padding: 16px;
+
+            HorizontalLayout {
+                spacing: 12px;
+                Avatar {
+                    width: 40px;
+                    height: 40px;
+                    glyph: 22px;
+                    icon: Icons.device(root.data.kind);
+                }
+                VerticalLayout {
+                    horizontal-stretch: 1;
+                    min-width: 0px;
+                    alignment: center;
+                    Text {
+                        text: root.data.peer;
+                        font-size: 14px;
+                        font-weight: 600;
+                        color: Theme.text;
+                        overflow: elide;
+                    }
+                    Caption { text: root.data.heading; overflow: elide; }
+                }
+                if root.data.can-close: Btn {
+                    flat: true;
+                    y: 0;
+                    icon: @image-url("icons/dismiss.svg");
+                    label: root.data.phase == CardPhase.asking ? "Decline" : "Close";
+                    clicked => {
+                        if (root.data.phase == CardPhase.asking) {
+                            root.respond(root.data.id, false);
+                        } else {
+                            root.dismiss(root.data.id);
+                        }
+                    }
+                }
+            }
+
+            // Wants to share
+            if root.data.phase == CardPhase.asking: VerticalLayout {
+                padding-top: 12px;
+                HorizontalLayout {
+                    spacing: 12px;
+                    VerticalLayout {
+                        horizontal-stretch: 1;
+                        min-width: 0px;
+                        Text {
+                            text: root.data.label;
+                            font-size: 14px;
+                            color: Theme.text;
+                            overflow: elide;
+                        }
+                        if root.data.detail != "": Caption { text: root.data.detail; }
+                    }
+                    if root.data.pin != "": HorizontalLayout {
+                        spacing: 4px;
+                        alignment: end;
+                        Caption { text: "PIN"; vertical-alignment: bottom; }
+                        Text {
+                            text: root.data.pin;
+                            font-size: 18px;
+                            font-weight: 600;
+                            color: Theme.text;
+                            vertical-alignment: bottom;
+                        }
+                    }
+                }
+                if root.data.fast != "": VerticalLayout {
+                    padding-top: 12px;
+                    Caption {
+                        text: root.data.fast;
+                        wrap: word-wrap;
+                    }
+                }
+                HorizontalLayout {
+                    padding-top: root.data.fast != "" ? 12px : 16px;
+                    spacing: 8px;
+                    Btn { text: "Decline"; clicked => { root.respond(root.data.id, false); } }
+                    Btn {
+                        text: "Accept";
+                        accent: root.data.fast == "";
+                        clicked => { root.respond(root.data.id, true); }
+                    }
+                    if root.data.fast != "": Btn {
+                        text: "Faster";
+                        label: "Accept faster, pausing this PC's Wi-Fi";
+                        accent: true;
+                        clicked => { root.respond-fast(root.data.id); }
+                    }
+                }
+            }
+
+            // Connecting or receiving
+            if root.data.phase == CardPhase.working: VerticalLayout {
+                padding-top: 12px;
+                spacing: 8px;
+                Text {
+                    text: root.data.label;
+                    font-size: 14px;
+                    color: Theme.text;
+                    overflow: elide;
+                }
+                Rectangle {
+                    height: 4px;
+                    border-radius: 2px;
+                    background: Theme.stroke;
+                    clip: true;
+                    // Anchored left, so it fills left to right
+                    Rectangle {
+                        x: 0;
+                        width: parent.width * root.data.progress;
+                        background: Theme.accent;
+                        animate width { duration: 150ms; }
+                    }
+                }
+                HorizontalLayout {
+                    spacing: 12px;
+                    Caption {
+                        text: root.data.detail;
+                        vertical-alignment: center;
+                        horizontal-stretch: 1;
+                    }
+                    Btn { text: "Cancel"; clicked => { root.cancel(root.data.id); } }
+                }
+            }
+
+            // Text, a link or a Wi-Fi network
+            if root.data.phase == CardPhase.text: VerticalLayout {
+                padding-top: 12px;
+                Text {
+                    text: root.data.preview;
+                    font-size: 14px;
+                    color: Theme.text;
+                    wrap: root.data.link ? char-wrap : word-wrap;
+                    overflow: elide;
+                    max-height: 80px;
+                }
+                HorizontalLayout {
+                    padding-top: 16px;
+                    spacing: 8px;
+                    Btn {
+                        text: root.data.wifi ? "Copy password" : "Copy";
+                        accent: !root.data.link;
+                        clicked => { root.copy-text(root.data.id); }
+                    }
+                    if root.data.link: Btn {
+                        text: "Open link";
+                        accent: true;
+                        clicked => { root.open-link(root.data.id); }
+                    }
+                }
+            }
+
+            // A received file
+            if root.data.phase == CardPhase.file: VerticalLayout {
+                padding-top: 12px;
+                // A photo or a video's frame; clicking opens it in the default app
+                if root.data.has-thumb: VerticalLayout {
+                    padding-bottom: 12px;
+                    // Full width at the picture's own shape, at most this tall;
+                    // a taller picture shrinks so all of it shows
+                    property <float> ratio: root.data.thumb.width > 0
+                        ? root.data.thumb.height / root.data.thumb.width : 0.5625;
+                    Rectangle {
+                        height: Math.min(280px, self.width * ratio);
+                        Rectangle {
+                            width: Math.min(parent.width, parent.height / ratio);
+                            height: parent.height;
+                            border-radius: Theme.radius-card;
+                            clip: true;
+                            Image {
+                                width: parent.width;
+                                height: parent.height;
+                                source: root.data.thumb;
+                                image-fit: fill;
+                            }
+                            Rectangle {
+                                background: preview-touch.has-hover ? #ffffff14 : transparent;
+                            }
+                        }
+                        if root.data.video: Rectangle {
+                            width: 48px;
+                            height: 48px;
+                            border-radius: 24px;
+                            background: #000000a0;
+                            Path {
+                                x: 18px;
+                                y: 14px;
+                                width: 16px;
+                                height: 20px;
+                                viewbox-width: 16;
+                                viewbox-height: 20;
+                                commands: "M 0 0 L 16 10 L 0 20 Z";
+                                fill: #ffffff;
+                            }
+                        }
+                        preview-touch := TouchArea {
+                            mouse-cursor: pointer;
+                            clicked => { root.open-file(root.data.id); }
+                        }
+                        accessible-role: button;
+                        accessible-label: (root.data.video ? "Play " : "Open ") + root.data.label;
+                        accessible-action-default => { root.open-file(root.data.id); }
+                    }
+                }
+                VerticalLayout {
+                    min-width: 0px;
+                    Text {
+                        text: root.data.label;
+                        font-size: 14px;
+                        color: Theme.text;
+                        overflow: elide;
+                    }
+                    Caption { text: root.data.detail; overflow: elide; }
+                }
+                HorizontalLayout {
+                    padding-top: 16px;
+                    spacing: 8px;
+                    Btn { text: "Show in folder"; clicked => { root.show-file(root.data.id); } }
+                    if root.data.can-open: Btn {
+                        text: "Open";
+                        accent: true;
+                        clicked => { root.open-file(root.data.id); }
+                    }
+                }
+            }
+        }
+    }
+}
+
+export component ToastWindow inherits Window {
+    title: "Quick Share";
+    icon: @image-url("../icons/icon.png");
+    no-frame: true;
+    always-on-top: true;
+    background: Theme.base;
+    default-font-family: "Segoe UI Variable Text";
+    preferred-width: 380px;
+    preferred-height: 190px;
+
+    in property <[CardRow]> cards;
+    out property <length> content-height: column.preferred-height;
+
+    callback respond(string, bool);
+    callback respond-fast(string);
+    callback cancel(string);
+    callback dismiss(string);
+    callback copy-text(string);
+    callback open-link(string);
+    callback show-file(string);
+    callback open-file(string);
+    /// The window should be this tall
+    callback fit(length);
+
+    changed content-height => { root.fit(self.content-height); }
+
+    Flickable {
+        content-height: column.preferred-height;
+        interactive: true;
+        column := VerticalLayout {
+            for card[i] in root.cards: Card {
+                data: card;
+                first: i == 0;
+                respond(id, accept) => { root.respond(id, accept); }
+                respond-fast(id) => { root.respond-fast(id); }
+                cancel(id) => { root.cancel(id); }
+                dismiss(id) => { root.dismiss(id); }
+                copy-text(id) => { root.copy-text(id); }
+                open-link(id) => { root.open-link(id); }
+                show-file(id) => { root.show-file(id); }
+                open-file(id) => { root.open-file(id); }
+            }
+        }
+    }
+}

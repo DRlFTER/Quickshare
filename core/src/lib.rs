@@ -28,10 +28,16 @@ mod hdl;
 mod manager;
 pub mod radio;
 mod utils;
+pub mod wifi;
 
-pub use hdl::{EndpointInfo, OutboundPayload, State, Visibility};
+pub use hdl::{EndpointInfo, OutboundPayload, State, TextPayloadType, Visibility};
 pub use manager::SendInfo;
-pub use utils::DeviceType;
+
+/// This PC's own Wi-Fi network, for phones that share no network with it
+pub mod own_network {
+    pub use crate::hdl::upgrade::{host, joined, set_credentials, Hotspot};
+}
+pub use utils::{default_device_name, device_name, get_download_dir, DeviceType};
 
 pub mod sharing_nearby {
     include!(concat!(env!("OUT_DIR"), "/sharing.nearby.rs"));
@@ -68,6 +74,9 @@ pub struct RQS {
 
     port_number: Option<u32>,
 
+    // Tells the mDNS server to announce a new name
+    renamed: watch::Sender<()>,
+
     pub message_sender: broadcast::Sender<ChannelMessage>,
 }
 
@@ -101,6 +110,7 @@ impl RQS {
             visibility_receiver,
             ble_sender,
             port_number,
+            renamed: watch::channel(()).0,
             message_sender,
         }
     }
@@ -165,9 +175,20 @@ impl RQS {
             self.ble_sender.subscribe(),
             self.visibility_sender.clone(),
             self.visibility_receiver.clone(),
+            self.renamed.subscribe(),
         )?;
         let ctk = ctoken.clone();
         tracker.spawn(async move { mdns.run(ctk).await });
+
+        // Reachable by phones that share no network with us
+        #[cfg(all(feature = "experimental", windows))]
+        tracker.spawn(hdl::direct::run(
+            ctoken.clone(),
+            endpoint_id[..4].try_into()?,
+            binded_addr.port(),
+            self.visibility_receiver.clone(),
+            self.renamed.subscribe(),
+        ));
 
         tracker.close();
 
@@ -204,6 +225,10 @@ impl RQS {
             });
         }
 
+        // Wake up nearby phones for as long as we're looking for them
+        #[cfg(all(feature = "experimental", windows))]
+        tracker.spawn(hdl::blea_windows::run(ctk.clone()));
+
         let discovery = MDnsDiscovery::new(sender)?;
         tracker.spawn(async move { discovery.run(ctk.clone()).await });
 
@@ -215,6 +240,19 @@ impl RQS {
             discovert_ctk.cancel();
             self.discovery_ctk = None;
         }
+    }
+
+    /// Only be reachable over Bluetooth, so transfers use the direct Wi-Fi link
+    /// whether or not the phone shares our network.
+    pub fn set_direct_only(&self, on: bool) {
+        utils::set_direct_only(on);
+        self.renamed.send_replace(());
+    }
+
+    /// Choose the name other devices see; `None` goes back to the computer's.
+    pub fn set_device_name(&self, name: Option<&str>) {
+        utils::set_custom_device_name(name);
+        self.renamed.send_replace(());
     }
 
     pub fn change_visibility(&mut self, nv: Visibility) {

@@ -1,7 +1,7 @@
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
-use crate::hdl::info::TransferMetadata;
+pub use crate::hdl::info::{TransferMetadata, WifiPause};
 use crate::hdl::State;
 
 #[derive(Debug, Clone, Default, PartialEq, Deserialize, Serialize, TS)]
@@ -16,6 +16,9 @@ pub enum ChannelDirection {
 #[ts(export)]
 pub enum ChannelAction {
     AcceptTransfer,
+    /// Accept, and pause this PC's Wi-Fi so the direct link runs faster
+    /// (only when the metadata carries a `wifi_pause` offer)
+    AcceptTransferFast,
     RejectTransfer,
     CancelTransfer,
 }
