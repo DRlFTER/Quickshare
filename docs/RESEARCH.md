@@ -58,15 +58,17 @@ This app cannot talk to phones that only have Samsung's pre-2024 protocol.
 
 ### What has to be true
 
-- **"Share with Apple devices" off on the S24** (Tested). With it on, the phone
-  leaves Wi-Fi while its share sheet searches, so nothing announced on the
-  network reaches it. This was the biggest single cause of "the PC never shows
-  up", and nothing in the code hints at it.
 - **Bluetooth on at the PC** (Tested). The phone sends a Bluetooth LE beacon
   (service `0xFE2C`) when its share sheet opens. The app hears it and
   re-announces itself, which is when the phone is looking. The app turns the
   radio on itself with the Windows Radio API.
 - **Visibility "Everyone" on the phone** to be found when the PC sends.
+
+**"Share with Apple devices" can matter, but turning it off isn't a
+requirement.** Early on, with it on, the S24 left Wi-Fi while its share sheet
+searched, so nothing announced on the network reached it (Tested). Later the
+connection worked without turning it off; we haven't pinned down what made the
+difference. Try turning it off if the PC doesn't show up.
 
 ### mDNS
 
@@ -75,7 +77,8 @@ This app cannot talk to phones that only have Samsung's pre-2024 protocol.
 - With the Apple setting on, the S24 instead browses `_quickshare._tcp`
   (Tested, by packet capture). Answering on it gets no follow-up. No source we
   found mentions this type. The app announces both, which does no harm.
-  *We first thought the new type was the fix; turning the Apple setting off was.*
+  *We first thought the new type was the fix; at the time, turning the Apple
+  setting off was.*
 - The PC re-announces every 10 seconds, so discovery doesn't depend on Bluetooth.
 - **Skip link-local addresses.** Windows gives its virtual Wi-Fi Direct adapters
   `169.254.x.x` addresses a phone can't reach. IPv6 and loopback are skipped too.
@@ -378,7 +381,8 @@ We found no open-source Windows app that does the direct link.
 - Any phone other than the S24, and any other Wi-Fi adapter.
 - Whether opening Quick Share on the phone is enough when the PC has no
   Bluetooth.
-- Whether a BLE advert from the PC would let "Share with Apple devices" stay on.
+- Why the connection now works with "Share with Apple devices" on, when at first
+  it didn't.
 - The direct link with the PC on a 5 GHz network.
 - Adding the firewall rule from the app's **Allow** link on a PC that blocks it.
 

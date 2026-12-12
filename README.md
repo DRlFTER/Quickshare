@@ -121,10 +121,10 @@ so its internet) until the transfer ends. It is still experimental.
 
 **The phone doesn't see the PC**
 - Turn on Bluetooth on the PC.
-- On Samsung phones, turn **Share with Apple devices** off in Quick Share
-  settings. While it's on, the phone may leave Wi-Fi when searching.
 - Check that both are on the same network, or turn **Direct link** on.
 - Set the PC to **Visible to everyone** (the menu at the bottom of the window).
+- Still having trouble on a Samsung phone? Try turning **Share with Apple
+  devices** off in Quick Share settings.
 
 **The PC doesn't see the phone**
 - Set Quick Share on the phone to **Everyone** and keep the screen on.
