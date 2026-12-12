@@ -61,7 +61,7 @@ jobs:
           if ($LASTEXITCODE -eq 0) { throw "The firewall rule wasn't removed" }
           exit 0
 
-      - name: Take this version's notes from the changelog
+      - name: Write the release notes
         shell: pwsh
         run: |
           $version = $env:GITHUB_REF_NAME.TrimStart("v")
@@ -73,7 +73,9 @@ jobs:
             if ($inside) { $notes += $line }
           }
           if (-not ($notes -join "").Trim()) { throw "CHANGELOG.md has no notes for $version" }
-          $notes | Out-File -Encoding utf8 release-notes.md
+          # Which file is for whom goes above what changed
+          $guide = (Get-Content .github/download-notes.md -Raw -Encoding UTF8).Replace("{version}", $env:GITHUB_REF_NAME)
+          @($guide) + $notes | Out-File -Encoding utf8 release-notes.md
 
       - name: Publish the release
         shell: pwsh
