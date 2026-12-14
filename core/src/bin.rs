@@ -107,7 +107,7 @@ async fn main() -> Result<(), anyhow::Error> {
                     let id = msg.id.clone();
                     tokio::spawn(async move {
                         let three = fast.is_some();
-                        let answer = tokio::task::spawn_blocking(move || ask("Quick Share", &body, three))
+                        let answer = tokio::task::spawn_blocking(move || ask("Tidedrop", &body, three))
                             .await
                             .unwrap_or(Answer::Decline);
                         let _ = sender.send(ChannelMessage {

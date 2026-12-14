@@ -1,13 +1,13 @@
 [package]
-name = "quickshare"
-version = "1.0.0"
+name = "tidedrop"
+version = "1.1.0"
 edition = "2021"
 license = "GPL-3.0-only"
-description = "Quick Share for Windows, native UI"
+description = "Tidedrop for Windows, native UI"
 build = "build.rs"
 
 [[bin]]
-name = "quickshare"
+name = "tidedrop"
 path = "src/main.rs"
 
 [dependencies]

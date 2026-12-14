@@ -3,6 +3,14 @@
 This file follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 versions follow [Semantic Versioning](https://semver.org/).
 
+## [1.1.0] - 2026-12-14
+
+### Changed
+- The app is now called Tidedrop (it was "Quick Share for Windows"). The setup
+  program upgrades an installed copy in place, and your device name, switches
+  and network carry over. Portable copy: turn off its two tray menu options
+  and quit it before starting the new one.
+
 ## [1.0.0] - 2026-12-12
 
 ### Added

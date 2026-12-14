@@ -35,6 +35,6 @@ body:
     attributes:
       label: Log
       description: >
-        From %LOCALAPPDATA%\QuickShare\quickshare.log. It can contain device
+        From %LOCALAPPDATA%\Tidedrop\tidedrop.log. It can contain device
         names, file names and network addresses, so remove anything private first.
       render: text

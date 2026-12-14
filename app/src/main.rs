@@ -1,4 +1,4 @@
-//! Quick Share for Windows: a tray app that stays small in the background and
+//! Tidedrop: a tray app that stays small in the background and
 //! only loads a window when there's something to show. Windows are drawn by
 //! Slint, so there is no web view behind them.
 
@@ -21,7 +21,7 @@ use crate::hub::{Hub, Notifier};
 fn main() {
     if let Err(e) = run() {
         log::error!("{e:#}");
-        system::error_box(&format!("Quick Share couldn't start:\n\n{e:#}"));
+        system::error_box(&format!("Tidedrop couldn't start:\n\n{e:#}"));
     }
 }
 
@@ -30,7 +30,7 @@ fn run() -> anyhow::Result<()> {
     // The elevated copy does one job; it must not hand over to the running one
     if args.iter().any(|a| a == firewall::ALLOW_ARG) {
         if let Err(e) = firewall::add_rule() {
-            system::error_box(&format!("Quick Share couldn't change the firewall:\n\n{e:#}"));
+            system::error_box(&format!("Tidedrop couldn't change the firewall:\n\n{e:#}"));
             std::process::exit(1);
         }
         return Ok(());
@@ -50,6 +50,7 @@ fn run() -> anyhow::Result<()> {
     }
 
     system::init_logging()?;
+    system::adopt_old_settings();
 
     // Two worker threads are plenty, and lighter than one per core
     let runtime = tokio::runtime::Builder::new_multi_thread()

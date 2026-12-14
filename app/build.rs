@@ -8,8 +8,8 @@ fn main() {
     // The icon Explorer, the taskbar and the Start menu show for the .exe
     let mut resource = winresource::WindowsResource::new();
     resource.set_icon("icons/icon.ico");
-    resource.set("ProductName", "Quick Share");
-    resource.set("FileDescription", "Quick Share for Windows");
+    resource.set("ProductName", "Tidedrop");
+    resource.set("FileDescription", "Tidedrop");
     if let Err(e) = resource.compile() {
         println!("cargo:warning=Couldn't embed the exe icon: {e}");
     }

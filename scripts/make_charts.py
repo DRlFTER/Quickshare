@@ -77,9 +77,9 @@ def against_google(c):
     """One square per megabyte: the whole block is Google's, the blue is ours."""
     column, per_row, side, pitch, floor = WIDTH / 3, 16, 10, 13, 304
     body = [icon(32, 24, 28),
-            text(70, 44, "Quick Share for Windows", c["text"], 16, 600),
+            text(70, 44, "Tidedrop", c["text"], 16, 600),
             rect(470, 33, 11, 11, 3, "url(#blue)"),
-            text(488, 43, "This app", c["muted"], 13),
+            text(488, 43, "Tidedrop", c["muted"], 13),
             rect(566, 33, 11, 11, 3, c["idle"]),
             text(584, 43, "Google’s Quick Share", c["muted"], 13),
             text(808, 43, "■ = 1 MB", c["muted"], 13, anchor="end"),
@@ -102,7 +102,7 @@ def against_google(c):
         body.append(text(left, 336, written, "url(#blue)", 18, 700))
         body.append(text(left + per_row * pitch - 3, 336, f"{theirs} MB", c["muted"],
                          18, 600, anchor="end"))
-    return svg(c, 362, "This app compared with Google's Quick Share", body)
+    return svg(c, 362, "Tidedrop compared with Google's Quick Share", body)
 
 
 def speeds(c):

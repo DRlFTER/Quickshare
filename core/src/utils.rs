@@ -343,7 +343,7 @@ pub fn mdns_host_name() -> String {
         .map(|c| if c.is_ascii_alphanumeric() || c == '-' { c } else { '-' })
         .collect();
     if safe.is_empty() {
-        safe = "quickshare-pc".to_owned();
+        safe = "tidedrop-pc".to_owned();
     }
     format!("{safe}.local.")
 }

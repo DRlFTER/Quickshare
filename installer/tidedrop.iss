@@ -8,8 +8,11 @@
   #error Pass /DVersion=x.y.z, or use scripts/package.ps1
 #endif
 
-#define AppName "Quick Share"
-#define AppExe "quickshare.exe"
+#define AppName "Tidedrop"
+#define AppExe "tidedrop.exe"
+; Versions up to 1.0.0 were named "Quick Share"; an upgrade clears these away
+#define OldName "Quick Share"
+#define OldExe "quickshare.exe"
 
 [Setup]
 ; Identifies the app across versions: never change it
@@ -17,9 +20,9 @@ AppId={{BBCAE56D-E42D-47B5-A094-2B631FF0C56D}
 AppName={#AppName}
 AppVersion={#Version}
 AppVerName={#AppName} {#Version}
-AppPublisher=Quick Share for Windows contributors
-AppPublisherURL=https://github.com/DRlFTER/Quickshare
-AppSupportURL=https://github.com/DRlFTER/Quickshare/issues
+AppPublisher=Tidedrop contributors
+AppPublisherURL=https://github.com/DRlFTER/tidedrop
+AppSupportURL=https://github.com/DRlFTER/tidedrop/issues
 VersionInfoVersion={#Version}
 DefaultDirName={autopf}\{#AppName}
 DisableProgramGroupPage=yes
@@ -30,7 +33,7 @@ ArchitecturesAllowed=x64compatible
 ArchitecturesInstallIn64BitMode=x64compatible
 MinVersion=10.0
 OutputDir=..\dist
-OutputBaseFilename=QuickShare-v{#Version}-windows-x64-setup
+OutputBaseFilename=Tidedrop-v{#Version}-windows-x64-setup
 SetupIconFile=..\app\icons\icon.ico
 UninstallDisplayIcon={app}\{#AppExe}
 UninstallDisplayName={#AppName}
@@ -39,10 +42,15 @@ SolidCompression=yes
 WizardStyle=modern
 
 [Tasks]
-Name: "startup"; Description: "Start Quick Share when I sign in"
-Name: "explorer"; Description: "Add ""Send with Quick Share"" to Explorer's right-click menu"
+Name: "startup"; Description: "Start Tidedrop when I sign in"
+Name: "explorer"; Description: "Add ""Send with Tidedrop"" to Explorer's right-click menu"
 Name: "firewall"; Description: "Allow phones on the local network through Windows Firewall"; Check: IsAdminInstallMode
 Name: "desktopicon"; Description: "Create a desktop shortcut"; Flags: unchecked
+
+[InstallDelete]
+Type: files; Name: "{app}\{#OldExe}"
+Type: files; Name: "{autoprograms}\{#OldName}.lnk"
+Type: files; Name: "{autodesktop}\{#OldName}.lnk"
 
 [Files]
 Source: "..\target\release\{#AppExe}"; DestDir: "{app}"; Flags: ignoreversion
@@ -59,25 +67,25 @@ Name: "{autodesktop}\{#AppName}"; Filename: "{app}\{#AppExe}"; Tasks: desktopico
 ; The app sets these up itself, so they match the tray menu's options
 Filename: "{app}\{#AppExe}"; Parameters: "--register-startup"; Tasks: startup; Flags: runasoriginaluser runhidden waituntilterminated
 Filename: "{app}\{#AppExe}"; Parameters: "--register-explorer"; Tasks: explorer; Flags: runasoriginaluser runhidden waituntilterminated
-Filename: "{app}\{#AppExe}"; Parameters: "--allow-firewall"; Tasks: firewall; Flags: runhidden waituntilterminated; StatusMsg: "Allowing Quick Share through the firewall..."
+Filename: "{app}\{#AppExe}"; Parameters: "--allow-firewall"; Tasks: firewall; Flags: runhidden waituntilterminated; StatusMsg: "Allowing Tidedrop through the firewall..."
 Filename: "{app}\{#AppExe}"; Description: "Open {#AppName}"; Flags: runasoriginaluser nowait postinstall skipifsilent
 
 [Code]
 { A running copy keeps its .exe locked }
-procedure QuitApp();
+procedure Quit(Name: String);
 var
   Code: Integer;
   Exe: String;
 begin
-  Exe := ExpandConstant('{app}\{#AppExe}');
+  Exe := ExpandConstant('{app}\') + Name;
   if FileExists(Exe) then
     Exec(Exe, '--quit', '', SW_HIDE, ewWaitUntilTerminated, Code);
 end;
 
-function PrepareToInstall(var NeedsRestart: Boolean): String;
+procedure QuitApp();
 begin
-  QuitApp();
-  Result := '';
+  Quit('{#AppExe}');
+  Quit('{#OldExe}');
 end;
 
 { Whether a registry value points into the folder being removed, and not at
@@ -90,21 +98,60 @@ begin
     and (Pos(Lowercase(ExpandConstant('{app}\')), Lowercase(Value)) > 0);
 end;
 
-procedure CurUninstallStepChanged(CurUninstallStep: TUninstallStep);
+{ The startup entry, Explorer entry and firewall rule an app of this name set
+  up from this folder }
+procedure RemoveEntries(Name, Exe: String);
 var
   Code: Integer;
+begin
+  if PointsHere('Software\Microsoft\Windows\CurrentVersion\Run', Name) then
+    RegDeleteValue(HKCU, 'Software\Microsoft\Windows\CurrentVersion\Run', Name);
+  if PointsHere('Software\Classes\*\shell\' + Name + '\command', '') then
+    RegDeleteKeyIncludingSubkeys(HKCU, 'Software\Classes\*\shell\' + Name);
+  { Also the rule added by the app's own Allow button }
+  if IsAdminInstallMode then
+    Exec(ExpandConstant('{sys}\netsh.exe'),
+      'advfirewall firewall delete rule name=all dir=in program="' +
+      ExpandConstant('{app}\') + Exe + '"',
+      '', SW_HIDE, ewWaitUntilTerminated, Code);
+end;
+
+var
+  HadStartup, HadExplorer: Boolean;
+
+function PrepareToInstall(var NeedsRestart: Boolean): String;
+begin
+  QuitApp();
+  { Whatever was on for the old name is turned on again for the new one }
+  HadStartup := PointsHere('Software\Microsoft\Windows\CurrentVersion\Run', 'QuickShare');
+  HadExplorer := PointsHere('Software\Classes\*\shell\QuickShare\command', '');
+  RemoveEntries('QuickShare', '{#OldExe}');
+  Result := '';
+end;
+
+procedure Register(Option: String);
+var
+  Code: Integer;
+begin
+  ExecAsOriginalUser(ExpandConstant('{app}\{#AppExe}'), Option, '',
+    SW_HIDE, ewWaitUntilTerminated, Code);
+end;
+
+procedure CurStepChanged(CurStep: TSetupStep);
+begin
+  if CurStep <> ssPostInstall then
+    exit;
+  if HadStartup then
+    Register('--register-startup');
+  if HadExplorer then
+    Register('--register-explorer');
+end;
+
+procedure CurUninstallStepChanged(CurUninstallStep: TUninstallStep);
 begin
   if CurUninstallStep <> usUninstall then
     exit;
   QuitApp();
-  { The settings in HKCU\Software\QuickShare stay, for a later install }
-  if PointsHere('Software\Microsoft\Windows\CurrentVersion\Run', 'QuickShare') then
-    RegDeleteValue(HKCU, 'Software\Microsoft\Windows\CurrentVersion\Run', 'QuickShare');
-  if PointsHere('Software\Classes\*\shell\QuickShare\command', '') then
-    RegDeleteKeyIncludingSubkeys(HKCU, 'Software\Classes\*\shell\QuickShare');
-  { Also the rule added by the app's own Allow button }
-  if IsAdminInstallMode then
-    Exec(ExpandConstant('{sys}\netsh.exe'),
-      ExpandConstant('advfirewall firewall delete rule name=all dir=in program="{app}\{#AppExe}"'),
-      '', SW_HIDE, ewWaitUntilTerminated, Code);
+  { The settings in HKCU\Software\Tidedrop stay, for a later install }
+  RemoveEntries('Tidedrop', '{#AppExe}');
 end;

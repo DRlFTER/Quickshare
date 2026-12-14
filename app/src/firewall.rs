@@ -169,7 +169,7 @@ pub fn add_rule() -> anyhow::Result<()> {
         exe.display()
     ))?;
     let added = netsh(&format!(
-        "advfirewall firewall add rule name=\"Quick Share\" dir=in action=allow \
+        "advfirewall firewall add rule name=\"Tidedrop\" dir=in action=allow \
          program=\"{}\" enable=yes profile=any remoteip=localsubnet",
         exe.display()
     ))?;
@@ -232,7 +232,7 @@ mod tests {
     fn report_firewall() {
         let root = Path::new(env!("CARGO_MANIFEST_DIR")).parent().unwrap();
         for program in [
-            root.join("target\\release\\quickshare.exe"),
+            root.join("target\\release\\tidedrop.exe"),
             root.join("target\\release\\no-such-program.exe"),
         ] {
             println!("{}: {:?}", program.display(), blocks_program(&program));

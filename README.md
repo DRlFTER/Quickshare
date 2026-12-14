@@ -4,7 +4,7 @@
 
 # Tidedrop
 
-**Send files between Android and Windows, on any Wi-Fi adapter, or with no network at all.**
+**Send files between Android and Windows, over Wi-Fi or with no network at all.**
 
 Works with Quick Share. Free, open source, no account.
 

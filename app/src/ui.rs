@@ -941,7 +941,7 @@ impl Ui {
     // ---- The tray icon ----
 
     pub fn create_tray(self: &Rc<Self>) -> anyhow::Result<()> {
-        let open = MenuItem::with_id("open", "Open Quick Share", true, None);
+        let open = MenuItem::with_id("open", "Open Tidedrop", true, None);
         let check =
             |id: &str, text: &str, on: bool| CheckMenuItem::with_id(id, text, true, on, None);
         let everyone = check("everyone", "Visible to everyone", false);
@@ -950,7 +950,7 @@ impl Ui {
         let downloads = MenuItem::with_id("downloads", "Open Downloads", true, None);
         let explorer = check(
             "explorer",
-            "\"Send with Quick Share\" in Explorer",
+            "\"Send with Tidedrop\" in Explorer",
             system::in_explorer_menu(),
         );
         let autostart = check(
@@ -976,7 +976,7 @@ impl Ui {
 
         let icon = TrayIconBuilder::new()
             .with_icon(tray_image(true))
-            .with_tooltip("Quick Share")
+            .with_tooltip("Tidedrop")
             .with_menu(Box::new(menu))
             .with_menu_on_left_click(false)
             .build()?;
@@ -1057,9 +1057,9 @@ impl Ui {
             .icon
             .set_icon(Some(tray_image(visibility != Visibility::Invisible)));
         let _ = tray.icon.set_tooltip(Some(match visibility {
-            Visibility::Visible => "Quick Share: visible to everyone",
-            Visibility::Temporarily => "Quick Share: visible for 10 minutes",
-            Visibility::Invisible => "Quick Share: hidden",
+            Visibility::Visible => "Tidedrop: visible to everyone",
+            Visibility::Temporarily => "Tidedrop: visible for 10 minutes",
+            Visibility::Invisible => "Tidedrop: hidden",
         }));
     }
 

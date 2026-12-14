@@ -1,5 +1,5 @@
-//! One running copy at a time. A second launch (Explorer's "Send with Quick
-//! Share" starts one per file) hands its arguments to the first and exits.
+//! One running copy at a time. A second launch (Explorer's "Send with
+//! Tidedrop" starts one per file) hands its arguments to the first and exits.
 
 use std::io::Write;
 use std::os::windows::io::AsRawHandle;
@@ -17,7 +17,7 @@ pub const QUIT_ARG: &str = "--quit";
 
 fn pipe_name() -> String {
     let user = std::env::var("USERNAME").unwrap_or_default();
-    format!(r"\\.\pipe\QuickShare-Native-{user}")
+    format!(r"\\.\pipe\Tidedrop-Native-{user}")
 }
 
 /// Pass the arguments to a copy that's already running. True if there was one.

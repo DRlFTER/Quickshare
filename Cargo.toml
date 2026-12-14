@@ -13,7 +13,7 @@ strip = true
 [profile.dev.package."*"]
 opt-level = 3
 
-# For quick UI iterations: cargo build -p quickshare --profile quick
+# For quick UI iterations: cargo build -p tidedrop --profile quick
 [profile.quick]
 inherits = "release"
 lto = false

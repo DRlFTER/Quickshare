@@ -730,7 +730,7 @@ impl Hub {
         self.runtime.spawn(async move {
             let done = tokio::task::spawn_blocking(firewall::allow).await;
             if !matches!(done, Ok(Ok(_))) {
-                log::warn!("Couldn't allow Quick Share through the firewall: {done:?}");
+                log::warn!("Couldn't allow Tidedrop through the firewall: {done:?}");
                 hub.model().view.notice =
                     Some("Couldn't change Windows Firewall.".to_owned());
                 hub.publish();

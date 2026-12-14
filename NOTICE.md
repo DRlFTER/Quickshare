@@ -1,6 +1,6 @@
 # Notices and credits
 
-Quick Share for Windows is free software under the **GNU General Public License,
+Tidedrop is free software under the **GNU General Public License,
 version 3 only** (see [LICENSE](LICENSE)). It comes with no warranty.
 
 ## Code this project is built on

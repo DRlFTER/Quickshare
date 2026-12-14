@@ -9,13 +9,13 @@ You need Windows 10 or 11, [Rust](https://rustup.rs) (stable, MSVC toolchain)
 and the Visual Studio C++ build tools. Nothing else: `protoc` comes bundled.
 
 ```powershell
-cargo build --release -p quickshare
+cargo build --release -p tidedrop
 ```
 
 For quicker rebuilds while working on the interface:
 
 ```powershell
-cargo build -p quickshare --profile quick
+cargo build -p tidedrop --profile quick
 ```
 
 Test:

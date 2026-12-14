@@ -16,8 +16,8 @@ fn main() -> windows::core::Result<()> {
     use windows::Security::Credentials::PasswordCredential;
 
     let args: Vec<String> = std::env::args().skip(1).collect();
-    let ssid = args.first().cloned().unwrap_or_else(|| "QuickShare-PC".into());
-    let password = args.get(1).cloned().unwrap_or_else(|| "quickshare1".into());
+    let ssid = args.first().cloned().unwrap_or_else(|| "Tidedrop-PC".into());
+    let password = args.get(1).cloned().unwrap_or_else(|| "tidedrop1".into());
     let minutes: u64 = args.get(2).and_then(|m| m.parse().ok()).unwrap_or(15);
 
     // Register each phone that joins, so Windows doesn't drop it every ~2 min

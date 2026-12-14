@@ -15,15 +15,17 @@ use windows::Win32::UI::WindowsAndMessaging::{
 };
 use windows_registry::CURRENT_USER;
 
-const SETTINGS_KEY: &str = r"Software\QuickShare";
+const SETTINGS_KEY: &str = r"Software\Tidedrop";
+/// Where versions up to 1.0.0, named "Quick Share", kept the settings
+const OLD_SETTINGS_KEY: &str = r"Software\QuickShare";
 const RUN_KEY: &str = r"Software\Microsoft\Windows\CurrentVersion\Run";
-const RUN_VALUE: &str = "QuickShare";
+const RUN_VALUE: &str = "Tidedrop";
 
 pub fn log_path() -> PathBuf {
     let base = std::env::var_os("LOCALAPPDATA")
         .map(PathBuf::from)
         .unwrap_or_else(std::env::temp_dir);
-    base.join("QuickShare").join("quickshare.log")
+    base.join("Tidedrop").join("tidedrop.log")
 }
 
 pub fn init_logging() -> anyhow::Result<()> {
@@ -59,7 +61,7 @@ pub fn error_box(body: &str) {
         MessageBoxW(
             None,
             &HSTRING::from(body),
-            w!("Quick Share"),
+            w!("Tidedrop"),
             MB_OK | MB_ICONERROR | MB_SETFOREGROUND,
         );
     }
@@ -101,6 +103,34 @@ pub fn open_web_link(url: &str) {
 pub fn copy_to_clipboard(text: &str) {
     if let Err(e) = arboard::Clipboard::new().and_then(|mut c| c.set_text(text)) {
         log::warn!("Couldn't copy to the clipboard: {e}");
+    }
+}
+
+/// The first start after the rename copies the settings across, so the device
+/// name, the switches and the network a phone has joined carry over. The old
+/// ones are left as they are.
+pub fn adopt_old_settings() {
+    if CURRENT_USER.open(SETTINGS_KEY).is_ok() {
+        return;
+    }
+    let Ok(old) = CURRENT_USER.open(OLD_SETTINGS_KEY) else {
+        return;
+    };
+    let copied = CURRENT_USER.create(SETTINGS_KEY).and_then(|new| {
+        for name in ["DeviceName", "NetworkName", "NetworkPassword"] {
+            if let Ok(value) = old.get_string(name) {
+                new.set_string(name, &value)?;
+            }
+        }
+        for name in ["Hidden", "Direct"] {
+            if let Ok(value) = old.get_u32(name) {
+                new.set_u32(name, value)?;
+            }
+        }
+        Ok(())
+    });
+    if let Err(e) = copied {
+        log::warn!("Couldn't copy the old settings: {e}");
     }
 }
 
@@ -163,13 +193,13 @@ pub fn set_start_with_windows(enable: bool) -> anyhow::Result<()> {
     Ok(())
 }
 
-const EXPLORER_KEY: &str = r"Software\Classes\*\shell\QuickShare";
+const EXPLORER_KEY: &str = r"Software\Classes\*\shell\Tidedrop";
 
 pub fn in_explorer_menu() -> bool {
     CURRENT_USER.open(EXPLORER_KEY).is_ok()
 }
 
-/// "Send with Quick Share" when right-clicking files. On Windows 11 it sits
+/// "Send with Tidedrop" when right-clicking files. On Windows 11 it sits
 /// under "Show more options"; the first menu only takes packaged apps.
 pub fn set_explorer_menu(enable: bool) -> anyhow::Result<()> {
     if !enable {
@@ -179,7 +209,7 @@ pub fn set_explorer_menu(enable: bool) -> anyhow::Result<()> {
     let exe = std::env::current_exe()?;
     let exe = exe.display();
     let key = CURRENT_USER.create(EXPLORER_KEY)?;
-    key.set_string("MUIVerb", "Send with Quick Share")?;
+    key.set_string("MUIVerb", "Send with Tidedrop")?;
     key.set_string("Icon", &format!("\"{exe}\",0"))?;
     // One launch per selected file; the running app collects them
     key.set_string("MultiSelectModel", "Player")?;
@@ -277,14 +307,14 @@ const NAME_VALUE: &str = "DeviceName";
 
 pub fn saved_device_name() -> Option<String> {
     CURRENT_USER
-        .open(r"Software\QuickShare")
+        .open(SETTINGS_KEY)
         .and_then(|key| key.get_string(NAME_VALUE))
         .ok()
 }
 
 pub fn save_device_name(name: Option<&str>) {
     let saved = CURRENT_USER
-        .create(r"Software\QuickShare")
+        .create(SETTINGS_KEY)
         .and_then(|key| match name {
             Some(name) => key.set_string(NAME_VALUE, name),
             // Not there is the same as removed
@@ -318,7 +348,7 @@ pub fn own_network_credentials() -> (String, String) {
             .map(|i| LETTERS[(RandomState::new().hash_one(i) % LETTERS.len() as u64) as usize] as char)
             .collect()
     };
-    let ssid = format!("QuickShare-{}", random(4).to_uppercase());
+    let ssid = format!("Tidedrop-{}", random(4).to_uppercase());
     let password = random(12);
     match &key {
         Ok(key) => {
@@ -420,7 +450,7 @@ pub fn clipboard_files() -> anyhow::Result<Vec<String>> {
         }
     }
 
-    let folder = std::env::temp_dir().join("Quick Share");
+    let folder = std::env::temp_dir().join("Tidedrop");
     std::fs::create_dir_all(&folder)?;
     let stamp = {
         let t = unsafe { windows::Win32::System::SystemInformation::GetLocalTime() };

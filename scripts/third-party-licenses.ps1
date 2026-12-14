@@ -13,7 +13,7 @@ if ($LASTEXITCODE -ne 0) { throw "cargo metadata failed" }
 $metadata = ($json -join "`n") | ConvertFrom-Json
 
 $text = New-Object System.Text.StringBuilder
-[void]$text.AppendLine("Third-party software in Quick Share for Windows")
+[void]$text.AppendLine("Third-party software in Tidedrop")
 [void]$text.AppendLine("")
 
 # Only other people's crates: ours have no source

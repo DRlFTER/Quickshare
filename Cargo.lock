@@ -4153,28 +4153,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "quickshare"
-version = "1.0.0"
-dependencies = [
- "anyhow",
- "arboard",
- "image",
- "log",
- "qrcode",
- "rfd",
- "rqs_lib",
- "slint",
- "slint-build",
- "tokio",
- "tracing-subscriber",
- "tray-icon",
- "windows 0.61.3",
- "windows-core 0.61.2",
- "windows-registry",
- "winresource",
-]
-
-[[package]]
 name = "quote"
 version = "1.0.47"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -5321,6 +5299,28 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "1ad99c4c6d32803332c548b1af0540b357b3f5fc0be8f6c6bfe8b2e6ae784070"
 dependencies = [
  "cfg-if",
+]
+
+[[package]]
+name = "tidedrop"
+version = "1.1.0"
+dependencies = [
+ "anyhow",
+ "arboard",
+ "image",
+ "log",
+ "qrcode",
+ "rfd",
+ "rqs_lib",
+ "slint",
+ "slint-build",
+ "tokio",
+ "tracing-subscriber",
+ "tray-icon",
+ "windows 0.61.3",
+ "windows-core 0.61.2",
+ "windows-registry",
+ "winresource",
 ]
 
 [[package]]
